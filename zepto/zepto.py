@@ -29,10 +29,10 @@ sys.path.insert(0, str(BASE / "shared"))
 import logger as slog  # noqa: E402
 
 MODE = os.getenv("ZP_MODE", os.getenv("IM_MODE", "log"))
-GAP_S = float(os.getenv("ZP_GAP_S", "3.5"))
+GAP_S = float(os.getenv("ZP_GAP_S", "2.2"))
 SEARCH_PAGES = int(os.getenv("ZP_SEARCH_PAGES", "8"))
 PAGE_CAP = 32
-PAGE_GAP_S = float(os.getenv("ZP_PAGE_GAP_S", "3.5"))  # between paging calls (1.3/s got 429s)
+PAGE_GAP_S = float(os.getenv("ZP_PAGE_GAP_S", "2.2"))  # between paging calls (1.0s hit 429 every ~2m28s)
 RATE_WAITS_S = (60, 120)  # on 429: wait, retry the same page; still 429 after both -> stop the run
 NET_RETRY_WAITS_S = (5, 15)  # on a timeout or dropped connection: wait, retry the same page
 ALERT_PCT = float(os.getenv("ZP_ALERT_PCT", "50"))
