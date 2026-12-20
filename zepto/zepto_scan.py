@@ -35,6 +35,7 @@ def _watchdog() -> None:
 def main() -> None:
     only = sys.argv[1:] or None
     zepto.slog.info("start", worker="zepto", alert_pct=zepto.ALERT_PCT, max_price=zepto.MAX_PRICE,
+                    gap_s=zepto.GAP_S, max_gap_s=zepto.GAP_MAX_S,
                     mode=zepto.MODE, only=",".join(only) if only else "all")
     zepto.LAST_PROGRESS[0] = time.time() + 300  # setup (location, category walk, login) takes ~3 min
     threading.Thread(target=_watchdog, daemon=True).start()

@@ -29,10 +29,14 @@ sys.path.insert(0, str(BASE / "shared"))
 import logger as slog  # noqa: E402
 
 MODE = os.getenv("ZP_MODE", os.getenv("IM_MODE", "log"))
-GAP_S = float(os.getenv("ZP_GAP_S", "2.2"))
+GAP_S = float(os.getenv("ZP_GAP_S", "1.9"))        # adaptive start-to-start floor (measured 0-429 wall)
+GAP_MAX_S = max(GAP_S, float(os.getenv("ZP_GAP_MAX_S", "2.4")))  # daytime headroom ceiling
+GAP_STEP_UP_S = float(os.getenv("ZP_GAP_STEP_UP_S", "0.2"))      # bump on 429
+GAP_STEP_DOWN_S = float(os.getenv("ZP_GAP_STEP_DOWN_S", "0.1"))  # ease back after clean streak
+GAP_CLEAN_REQS = int(os.getenv("ZP_GAP_CLEAN_REQS", "120"))      # clean reqs before easing down
 SEARCH_PAGES = int(os.getenv("ZP_SEARCH_PAGES", "8"))
 PAGE_CAP = 32
-PAGE_GAP_S = float(os.getenv("ZP_PAGE_GAP_S", "2.2"))  # between paging calls (1.0s hit 429 every ~2m28s)
+PAGE_GAP_S = float(os.getenv("ZP_PAGE_GAP_S", str(GAP_S)))
 RATE_WAITS_S = (60, 120)  # on 429: wait, retry the same page; still 429 after both -> stop the run
 NET_RETRY_WAITS_S = (5, 15)  # on a timeout or dropped connection: wait, retry the same page
 ALERT_PCT = float(os.getenv("ZP_ALERT_PCT", "50"))
@@ -44,6 +48,7 @@ UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
 SUB_RE = re.compile(r"/cn/([a-z0-9-]+)/([a-z0-9-]+)/cid/([0-9a-f-]{36})/scid/([0-9a-f-]{36})")
 # curated or non-grocery sections that repeat products listed elsewhere or are not deals
+SKIP_CATS = {"zepto-cafe"}
 SKIP_SUBS = {"top-picks", "zepto-cafe"}
 
 
@@ -220,7 +225,7 @@ def subcategories_from_page(html: str) -> dict[str, tuple[str, str, str]]:
     out = {}
     for m in SUB_RE.finditer(html):
         cat, sub, cid, scid = m.groups()
-        if sub in SKIP_SUBS:
+        if cat in SKIP_CATS or sub in SKIP_SUBS:
             continue
         out.setdefault(scid, (cat, sub, m.group(0), cid))
     return out
@@ -240,8 +245,16 @@ class RateLimited(Exception):
 class ZeptoBrowser:
     """One headless system Chrome session on zepto.com with the delivery location set."""
 
-    def __init__(self, gap_s: float = GAP_S, search_pages: int = SEARCH_PAGES):
+    def __init__(self, gap_s: float = GAP_S, max_gap_s: float = GAP_MAX_S, search_pages: int = SEARCH_PAGES):
         self.gap = gap_s
+        self.max_gap = max(gap_s, max_gap_s)
+        self._min_gap = gap_s
+        self.current_gap = gap_s
+        self._last_req_ts = 0.0
+        self._clean_streak = 0
+        self._hits_at: dict[float, int] = {}
+        self.rate_limits = 0
+        self.req_count = 0
         self.search_pages = search_pages
         self._pw = self._ctx = self._page = None
         self.stores: list[str] = []
@@ -390,11 +403,41 @@ class ZeptoBrowser:
                                           if not k.startswith(":") and k.lower() != "cookie"})
             except Exception:
                 pass
-        if "search-federator-service" in r.url and "/search?" in r.url:
+        if (("user-search-service/api/v3/search" in r.url and "/filters" not in r.url)
+                or ("search-federator-service" in r.url and "/search?" in r.url)):
             try:
                 self._replies.append((r.status, r.json()))
             except Exception:
                 self._replies.append((r.status, None))
+
+    def _pace(self, gap: float | None = None) -> None:
+        """Start-to-start pacer: sleeps only the leftover time after the previous request's RTT."""
+        target = (self.current_gap if gap is None else gap) * random.uniform(0.95, 1.10)
+        now = time.monotonic()
+        if self._last_req_ts > 0:
+            wait = target - (now - self._last_req_ts)
+            if wait > 0:
+                time.sleep(wait)
+        self._last_req_ts = time.monotonic()
+
+    def _note_ok(self) -> None:
+        self._clean_streak += 1
+        if self.current_gap > self._min_gap and self._clean_streak >= GAP_CLEAN_REQS:
+            old = self.current_gap
+            self.current_gap = max(self._min_gap, round(old - GAP_STEP_DOWN_S, 2))
+            self._clean_streak = 0
+            slog.info("zp_gap_adjust", direction="down", old_gap=old, new_gap=self.current_gap)
+
+    def _note_429(self) -> None:
+        self.rate_limits += 1
+        old = self.current_gap
+        self._hits_at[old] = self._hits_at.get(old, 0) + 1
+        self._clean_streak = 0
+        self.current_gap = min(self.max_gap, round(old + GAP_STEP_UP_S, 2))
+        if self._hits_at[old] >= 2:
+            self._min_gap = max(self._min_gap, self.current_gap)
+        slog.warn("zp_gap_adjust", direction="up", old_gap=old, new_gap=self.current_gap,
+                  floor=self._min_gap, hits=self.rate_limits)
 
     def _get(self, path: str) -> str:
         """One page as plain HTML; refreshes the bot-check token by reopening the home page when challenged."""
@@ -421,7 +464,7 @@ class ZeptoBrowser:
             cats.setdefault(cid, path)
         subs = {}
         for cid, path in cats.items():
-            time.sleep(self.gap * random.uniform(0.8, 1.2))
+            self._pace()
             try:
                 html = self._get(path)
             except Challenged:
@@ -435,7 +478,9 @@ class ZeptoBrowser:
 
     def read_subcategory(self, path: str) -> tuple[list[dict] | None, int]:
         """(our-store products, products on the page) or (None, 0) when the page is not for our stores."""
+        self._pace()
         html = self._get(path)
+        self.req_count += 1
         if not self._ours(html):
             return None, 0
         prods = products_from_page(html)
@@ -479,16 +524,19 @@ class ZeptoBrowser:
         ours = set(self.stores)
         out, params, renewed = {}, dict(q), False
         for n in range(max_pages):
-            if n:
-                time.sleep(PAGE_GAP_S * random.uniform(0.8, 1.2))
+            self._pace()
             target = f"{base.scheme}://{base.netloc}{base.path}?{urlencode(params)}"
             r = self._get_page(target, headers, n)
+            self.req_count += 1
             for wait in RATE_WAITS_S:
                 if r.status != 429:
                     break
-                slog.warn("zp_rate_limited", page=n, wait_s=wait)
+                self._note_429()
+                slog.warn("zp_rate_limited", page=n, wait_s=wait, new_gap=self.current_gap, floor=self._min_gap)
                 time.sleep(wait)
+                self._last_req_ts = time.monotonic()
                 r = self._get_page(target, headers, n)
+                self.req_count += 1
             if r.status == 429:
                 raise RateLimited(path)
             if r.status == 401 and not renewed:
@@ -499,12 +547,15 @@ class ZeptoBrowser:
                 if not self._learn_sub_call(path):
                     return None
                 headers = {**self._sub_call[1], **self._store_headers()}
+                self._pace()
                 r = self._get_page(target, headers, n)
+                self.req_count += 1
             if r.status != 200:
                 slog.warn("zp_page_status", status=r.status, page=n)
                 if n == 0:
                     return None
                 break
+            self._note_ok()
             body = r.json()
             got = products_from_reply(body)
             for p in got:
@@ -520,6 +571,7 @@ class ZeptoBrowser:
 
     def search(self, query: str) -> list[dict]:
         """Zepto's own search page for a query: the app makes its signed calls, one page per scroll."""
+        self._pace()
         self._replies = []
         try:
             self._page.goto(f"{HOME}/search?query={quote_plus(query)}", wait_until="load", timeout=40000)
@@ -829,7 +881,6 @@ def run_once(db: sqlite3.Connection, browser: ZeptoBrowser | None = None, send=s
     capped = []
     for n, (scid, (cat, sub, path, cid)) in enumerate(subs.items(), 1):
         LAST_PROGRESS[0] = time.time()
-        time.sleep(browser.gap * random.uniform(0.8, 1.2))
         if browser.signed_in:
             try:
                 full = browser.read_all_pages(path, cid, scid)
@@ -869,12 +920,10 @@ def run_once(db: sqlite3.Connection, browser: ZeptoBrowser | None = None, send=s
 
     # subcategories cut off at the page cap: Zepto's search lists more of them
     for cat, sub in ([] if stats.get("rate_limited") else capped):
-        time.sleep(browser.gap * random.uniform(0.8, 1.2))
         prods = browser.search(_title(sub))
         stats["searches"] += 1
         first_word = sub.split("-")[0]
         if len(prods) < PAGE_CAP and first_word != sub and len(first_word) > 3:
-            time.sleep(browser.gap * random.uniform(0.8, 1.2))
             prods += browser.search(_title(first_word))
             stats["searches"] += 1
         before = stats["items"]
@@ -887,5 +936,8 @@ def run_once(db: sqlite3.Connection, browser: ZeptoBrowser | None = None, send=s
         db.execute("INSERT OR REPLACE INTO meta VALUES ('seeded', ?)", (str(int(t0)),))
         db.commit()
         slog.info("zp_seeded", items=stats["items"])
+    stats["reqs"] = getattr(browser, "req_count", 0)
+    stats["rate_limits"] = getattr(browser, "rate_limits", 0)
+    stats["final_gap"] = getattr(browser, "current_gap", GAP_S)
     slog.info("zp_run_done", **stats, elapsed_s=round(time.time() - t0))
     return stats
