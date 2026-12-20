@@ -8,7 +8,14 @@ import sys
 import threading
 import time
 
-import zepto
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "shared"))
+import telegram_keys  # noqa: E402
+
+telegram_keys.load_dotenv()
+
+import zepto  # noqa: E402
 
 STALL_S = float(os.getenv("ZP_STALL_S", "600"))
 

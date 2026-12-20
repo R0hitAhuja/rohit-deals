@@ -11,8 +11,15 @@ Usage: python instamart/scan.py [worker_name]
 import os
 import sys
 
-import instamart
-import rules
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "shared"))
+import telegram_keys  # noqa: E402
+
+telegram_keys.load_dotenv()
+
+import instamart  # noqa: E402
+import rules  # noqa: E402
 
 WORKERS = list(rules.DATA["workers"])
 

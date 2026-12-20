@@ -5,3 +5,4 @@ status/
 __pycache__/
 *.db
 chrome_profile/
+.venv/
