@@ -1,0 +1,85 @@
+# Flipkart Minutes catalogue scan: discovers all 18 live store tabs + 64 hyperlocal Solr sources + subcategories
+# through Flipkart's Rome browse API inside Playwright Chromium (no login required — uses FK_LAT/FK_LON secrets,
+# or optional FLIPKART_COOKIE).
+#
+# Repo settings needed (Settings -> Secrets and variables -> Actions):
+#   Secrets:   FK_LAT, FK_LON (or IM_LAT, IM_LNG), IN_TELEGRAM_BOT_TOKEN, IN_TELEGRAM_CHAT_ID (shared).
+#              Optional: FLIPKART_COOKIE (if using plain httpx with FK_USE_BROWSER=false).
+#   Variables: FK_MODE = send to send alerts. Unset = dry run (logs fk_deal lines, sends/marks nothing).
+#              FK_MAX_PAGES (default 10).
+#
+# Manual dispatch first until verified on ubuntu-latest.
+name: Flipkart Minutes scan
+
+on:
+  workflow_dispatch:
+    inputs:
+      only:
+        description: 'Test run: category name substrings (e.g. Ghee). Empty = everything.'
+        type: string
+        default: ""
+
+concurrency:
+  group: flipkart-scan
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    env:
+      TZ: Asia/Kolkata
+      WORKER: flipkart
+      FK_MODE: ${{ vars.FK_MODE || 'log' }}
+      FK_USE_BROWSER: ${{ vars.FK_USE_BROWSER || 'true' }}
+      FK_MAX_PAGES: ${{ vars.FK_MAX_PAGES || '10' }}
+      FK_LAT: ${{ secrets.FK_LAT || secrets.IM_LAT }}
+      FK_LON: ${{ secrets.FK_LON || secrets.IM_LNG }}
+      FLIPKART_COOKIE: ${{ secrets.FLIPKART_COOKIE }}
+      IN_TELEGRAM_BOT_TOKEN: ${{ secrets.IN_TELEGRAM_BOT_TOKEN }}
+      IN_TELEGRAM_CHAT_ID: ${{ secrets.IN_TELEGRAM_CHAT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: playwright install chromium
+      - run: playwright install-deps chromium
+
+      - name: Download the Flipkart database
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p data
+          if gh release download db-backup -p flipkart.db -D data --clobber -R "${{ github.repository }}"; then
+            ls -l data/flipkart.db
+          elif gh release view db-backup -R "${{ github.repository }}" --json assets --jq '.assets[].name' | grep -qx flipkart.db; then
+            echo "::error::flipkart.db exists but could not be downloaded: not scanning"; exit 1
+          else
+            echo "No Flipkart database yet: starting empty"
+          fi
+
+      - name: Scan Flipkart Minutes
+        run: python -u flipkart/flipkart_scan.py ${{ inputs.only }}
+
+      - name: Keep the log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: flipkart-log-${{ github.run_id }}-${{ github.run_attempt }}
+          path: logs/
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - name: Keep the database
+        if: success() && (inputs.only == '' || inputs.only == null)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view db-backup >/dev/null 2>&1 || gh release create db-backup --title "Database backup" \
+            --notes "Shared databases, replaced after every scan."
+          gh release upload db-backup data/flipkart.db --clobber

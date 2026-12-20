@@ -1,0 +1,586 @@
+{
+  "default": 70,
+  "flash_price": 5,
+  "trinket_max_price": 15,
+  "categories": {
+    "snacks": 60,
+    "chocolates": 60,
+    "sweets": 60,
+    "dairy": 60,
+    "bakery": 60,
+    "eggs": 60,
+    "tea": 60,
+    "coffee": 60,
+    "nutritional": 60,
+    "cold drinks": 60,
+    "juices": 60,
+    "soft drinks": 60,
+    "water": 60,
+    "staples": 60,
+    "dal": 60,
+    "atta": 60,
+    "rice": 60,
+    "masala": 60,
+    "sugar": 60,
+    "dry fruits": 60,
+    "packaged goods": 60,
+    "noodles": 60,
+    "ketchup": 60,
+    "cereals": 60,
+    "jam": 60,
+    "baking": 60,
+    "gourmet": 60,
+    "ice cream": 60,
+    "grocery": 60,
+    "ghee": 65,
+    "oil": 65,
+    "fresh": 75,
+    "fruits": 75,
+    "vegetables": 75,
+    "personal care": 70,
+    "beauty": 70,
+    "baby care": 70,
+    "kids": 70,
+    "healthcare": 70,
+    "household care": 70,
+    "pet store": 75,
+    "toys": 85,
+    "sports": 85,
+    "paan corner": 85,
+    "electronics": 90,
+    "smartwatch": 90,
+    "speakers": 90,
+    "earphones": 90,
+    "appliances": 90,
+    "mobiles": 80,
+    "fashion": 90,
+    "home": 90,
+    "kitchen": 90,
+    "cookware": 90,
+    "wedding": 90,
+    "christmas": 90,
+    "decor": 90,
+    "festive": 90,
+    "winter": 85,
+    "office": 80
+  },
+  "brands": {
+    "ambrane": 90.0,
+    "babique": 90.0,
+    "bandhan": 90.0,
+    "beardo": 90.0,
+    "boat": 92.0,
+    "boldfit": 90.0,
+    "bombay kookware": 90.0,
+    "boult": 92.0,
+    "boult audio": 92.0,
+    "cara mia": 90.0,
+    "clothology": 90.0,
+    "clovia": 90.0,
+    "crea4": 90.0,
+    "crew4": 92.0,
+    "daluci": 90.0,
+    "decent home": 90.0,
+    "deodap": 92.0,
+    "eco soul": 90.0,
+    "ecosoul": 90.0,
+    "ecovacs": 90.0,
+    "ecraftindia": 92.0,
+    "elegant weavers": 90.0,
+    "eume": 90.0,
+    "evm": 92.0,
+    "fezora": 90.0,
+    "fire boltt": 95.0,
+    "fire-boltt": 95.0,
+    "fireboltt": 95.0,
+    "flipkart smartbuy": 92.0,
+    "flipkart supemart": 90.0,
+    "flipkart supermart": 90.0,
+    "goboult": 92.0,
+    "hoppup": 92.0,
+    "j k international": 95.0,
+    "j.k. international": 95.0,
+    "jk international": 95.0,
+    "kuber industries": 92.0,
+    "lifelong": 92.0,
+    "lino perros": 90.0,
+    "minara": 90.0,
+    "mivi": 92.0,
+    "mprow": 92.0,
+    "neel": 90.0,
+    "noise": 92.0,
+    "number": 92.0,
+    "omortex": 92.0,
+    "party midlinkerz": 95.0,
+    "perpetual": 90.0,
+    "portronics": 90.0,
+    "qxore": 90.0,
+    "sarvoch": 90.0,
+    "vembley": 95.0,
+    "xbey": 90.0,
+    "zebronics": 92.0,
+    "zouk": 90.0
+  },
+  "excluded_keywords": [
+    "agarbatti stand",
+    "ashtray",
+    "back cover",
+    "bird food",
+    "camera lens protector",
+    "camera protector",
+    "camphor tablet",
+    "case cover",
+    "cat food",
+    "chuda rakhi",
+    "dhoop cone",
+    "diya brass",
+    "dog food",
+    "fkm envelopes",
+    "hawan samagri",
+    "hookah",
+    "kitten food",
+    "lumba",
+    "mobile case",
+    "mobile cover",
+    "mobile pouch",
+    "pet food",
+    "phone case",
+    "phone cover",
+    "phone pouch",
+    "pooja needs",
+    "pooja thali",
+    "puja needs",
+    "puja thali",
+    "puppy food",
+    "rakhee",
+    "rakhi",
+    "rakshabandhan",
+    "roli chawal",
+    "sambrani cup",
+    "screen guard",
+    "screen protector",
+    "tempered glass"
+  ],
+  "excluded_brands": [
+    "100percent",
+    "abt",
+    "adofys",
+    "aircase",
+    "amazer",
+    "amzer",
+    "annprash",
+    "artistique",
+    "casotec",
+    "cease",
+    "cedo xpro",
+    "cover alive",
+    "craftvatika",
+    "d1769",
+    "designer rakhi",
+    "doubleshot",
+    "drools",
+    "ecraftindia",
+    "golden tree collection",
+    "house of festivals",
+    "hritika",
+    "hyper mob",
+    "kartik crafts",
+    "kavish",
+    "kwine case",
+    "kyaso",
+    "mad over print",
+    "maru",
+    "me-o",
+    "mixtron",
+    "mudrika",
+    "mumbai creations",
+    "oye happy",
+    "paper plane design",
+    "parasnath",
+    "parth",
+    "parv craft",
+    "pedigree",
+    "picfest",
+    "purepet",
+    "quace",
+    "quickoo",
+    "religious ganesha rakhi",
+    "royal canin",
+    "rudraksh",
+    "shine craft",
+    "spigen",
+    "sunshine sale",
+    "tied ribbons",
+    "tomuncle",
+    "unbranded",
+    "vanya",
+    "whiskas"
+  ],
+  "store_tabs": [
+    {
+      "name": "XtraSaver",
+      "uri": "/grocery-xtra-saver-at-store?marketplace=HYPERLOCAL&experience=gxhl&autoSwitchAddress=true"
+    },
+    {
+      "name": "Fresh",
+      "uri": "/hyperlocal-fresh-ab-at-store?marketplace=HYPERLOCAL"
+    },
+    {
+      "name": "Paan Corner",
+      "uri": "/hyperlocal-paan-corner-at-store?marketplace=HYPERLOCAL&param=888344"
+    },
+    {
+      "name": "Grocery",
+      "uri": "/hyperlocal-grocery-new-ab-at-store?marketplace=HYPERLOCAL"
+    },
+    {
+      "name": "Electronics",
+      "uri": "/hyperlocal-electronics-at-store?marketplace=HYPERLOCAL"
+    },
+    {
+      "name": "Winter",
+      "uri": "/hyperlocal-winter-inline-at-store?marketplace=HYPERLOCAL"
+    },
+    {
+      "name": "Gourmet",
+      "uri": "/hyperlocal-1gourmet-at-store?marketplace=HYPERLOCAL"
+    },
+    {
+      "name": "Beauty",
+      "uri": "/hyperlocal-ab-beauty-at-store?marketplace=HYPERLOCAL"
+    },
+    {
+      "name": "Home",
+      "uri": "/hyperlocal-inline-home-revamp-at-store?marketplace=HYPERLOCAL"
+    },
+    {
+      "name": "Kids",
+      "uri": "/hyperlocal-baby-care-rv-at-store?marketplace=HYPERLOCAL&autoSwitchAddress=true"
+    },
+    {
+      "name": "Deal Zone",
+      "uri": "/hyperlocal-offer-zone-at-store?marketplace=HYPERLOCAL"
+    },
+    {
+      "name": "Wedding",
+      "uri": "/hyperlocal-wedding-inline-at-store?marketplace=HYPERLOCAL"
+    },
+    {
+      "name": "Healthcare",
+      "uri": "/hyperlocal-health-care-at-store?marketplace=HYPERLOCAL"
+    },
+    {
+      "name": "Appliances",
+      "uri": "/hyperlocal-small-home-appliances-at-store?marketplace=HYPERLOCAL"
+    },
+    {
+      "name": "Pet Store",
+      "uri": "/hyperlocal-pet-inline-at-store?marketplace=HYPERLOCAL"
+    },
+    {
+      "name": "Fashion",
+      "uri": "/ls-fashion-min-inline-at-store?marketplace=HYPERLOCAL"
+    },
+    {
+      "name": "Mobiles",
+      "uri": "/mobile-minutes-inline-bau-at-store?marketplace=HYPERLOCAL"
+    },
+    {
+      "name": "Christmas",
+      "uri": "/hyperlocal-christmas-inlines-at-store?marketplace=HYPERLOCAL"
+    }
+  ],
+  "sources": [
+    {
+      "name": "⚡ Price Errors & ₹1-₹4 Loot",
+      "uri": "/hyperlocal/pr?sid=73z&marketplace=HYPERLOCAL&sort=price_asc",
+      "is_price_error_scan": true
+    },
+    {
+      "name": "Staples › Dal & Pulses",
+      "uri": "/grocery/pr?marketplace=HYPERLOCAL&sort=discount&sid=73z&p[]=facets.category[]=73z/bpe&p[]=facets.category[]=73z/bpe/3uv/"
+    },
+    {
+      "name": "Staples › Ghee and Oils",
+      "uri": "/grocery/pr?marketplace=HYPERLOCAL&sort=discount&sid=73z&p[]=facets.category[]=73z/bpe&p[]=facets.category[]=73z/bpe/4wu/"
+    },
+    {
+      "name": "Staples › Atta and Flours",
+      "uri": "/grocery/pr?marketplace=HYPERLOCAL&sort=discount&sid=73z&p[]=facets.category[]=73z/bpe&p[]=facets.category[]=73z/bpe/9da/"
+    },
+    {
+      "name": "Staples › Masala and Spices",
+      "uri": "/grocery/pr?marketplace=HYPERLOCAL&sort=discount&sid=73z&p[]=facets.category[]=73z/bpe&p[]=facets.category[]=73z/bpe/a6m/"
+    },
+    {
+      "name": "Staples › Rice and Rice Products",
+      "uri": "/grocery/pr?marketplace=HYPERLOCAL&sort=discount&sid=73z&p[]=facets.category[]=73z/bpe&p[]=facets.category[]=73z/bpe/zwp/"
+    },
+    {
+      "name": "Staples › Dry Fruits, Nuts & Seeds",
+      "uri": "/grocery/pr?marketplace=HYPERLOCAL&sort=discount&sid=73z&p[]=facets.category[]=73z/bpe&p[]=facets.category[]=73z/bpe/dtp/"
+    },
+    {
+      "name": "Staples › Sugar, Jaggery & Salt",
+      "uri": "/grocery/pr?marketplace=HYPERLOCAL&sort=discount&sid=73z&p[]=facets.category[]=73z/bpe&p[]=facets.category[]=73z/bpe/fdl/"
+    },
+    {
+      "name": "Tea & Coffee › Tea",
+      "uri": "/grocery/pr?marketplace=HYPERLOCAL&sort=discount&sid=73z&p[]=facets.category[]=73z/ujs&p[]=facets.category[]=73z/ujs/amr/"
+    },
+    {
+      "name": "Tea & Coffee › Coffee",
+      "uri": "/grocery/pr?marketplace=HYPERLOCAL&sort=discount&sid=73z&p[]=facets.category[]=73z/ujs&p[]=facets.category[]=73z/ujs/t7k/"
+    },
+    {
+      "name": "Tea & Coffee › Nutritional & Health Drink Mix",
+      "uri": "/grocery/pr?marketplace=HYPERLOCAL&sort=discount&sid=73z&p[]=facets.category[]=73z/ujs&p[]=facets.category[]=73z/ujs/vnq/"
+    },
+    {
+      "name": "Cold Drinks & Juices › Soft Drinks & Sodas",
+      "uri": "/grocery/pr?marketplace=HYPERLOCAL&sort=discount&sid=73z&p[]=facets.category[]=73z/ujs&p[]=facets.category[]=73z/ujs/dfw/"
+    },
+    {
+      "name": "Cold Drinks & Juices › Fruit Juices",
+      "uri": "/grocery/pr?marketplace=HYPERLOCAL&sort=discount&sid=73z&p[]=facets.category[]=73z/ujs&p[]=facets.category[]=73z/ujs/afd/"
+    },
+    {
+      "name": "Cold Drinks & Juices › Instant Drink Mixes, Squash & Syrups",
+      "uri": "/grocery/pr?marketplace=HYPERLOCAL&sort=discount&sid=73z&p[]=facets.category[]=73z/ujs&p[]=facets.category[]=73z/ujs/iau/"
+    },
+    {
+      "name": "Cold Drinks & Juices › Water",
+      "uri": "/grocery/pr?marketplace=HYPERLOCAL&sort=discount&sid=73z&p[]=facets.category[]=73z/ujs&p[]=facets.category[]=73z/ujs/wsx/"
+    },
+    {
+      "name": "Snacks & Munchies › Biscuits & Cookies",
+      "uri": "/grocery/pr?marketplace=HYPERLOCAL&sort=discount&sid=73z&p[]=facets.category[]=73z/ujs&p[]=facets.category[]=73z/ujs/eb9/"
+    },
+    {
+      "name": "Snacks & Munchies › Chips, Namkeen and Snacks",
+      "uri": "/grocery/pr?marketplace=HYPERLOCAL&sort=discount&sid=73z&p[]=facets.category[]=73z/ujs&p[]=facets.category[]=73z/ujs/dd9/"
+    },
+    {
+      "name": "Dairy, Bakery and Eggs › Dairy",
+      "uri": "/grocery/pr?marketplace=HYPERLOCAL&sort=discount&sid=73z&p[]=facets.category[]=73z/esa&p[]=facets.category[]=73z/esa/dt6/"
+    },
+    {
+      "name": "Dairy, Bakery and Eggs › Eggs",
+      "uri": "/grocery/pr?marketplace=HYPERLOCAL&sort=discount&sid=73z&p[]=facets.category[]=73z/esa&p[]=facets.category[]=73z/esa/hh7/"
+    },
+    {
+      "name": "Dairy, Bakery and Eggs › Bakery Sweets and Namkeen",
+      "uri": "/grocery/pr?marketplace=HYPERLOCAL&sort=discount&sid=73z&p[]=facets.category[]=73z/esa&p[]=facets.category[]=73z/esa/93l/"
+    },
+    {
+      "name": "Packaged Goods › Noodles and Pasta",
+      "uri": "/grocery/pr?marketplace=HYPERLOCAL&sort=discount&sid=73z&p[]=facets.category[]=73z/u0u&p[]=facets.category[]=73z/u0u/ltz/"
+    },
+    {
+      "name": "Packaged Goods › Chocolates and Sweets",
+      "uri": "/grocery/pr?marketplace=HYPERLOCAL&sort=discount&sid=73z&p[]=facets.category[]=73z/u0u&p[]=facets.category[]=73z/u0u/7o6/"
+    },
+    {
+      "name": "Packaged Goods › Ketchups and Spreads",
+      "uri": "/grocery/pr?marketplace=HYPERLOCAL&sort=discount&sid=73z&p[]=facets.category[]=73z/u0u&p[]=facets.category[]=73z/u0u/0tl/"
+    },
+    {
+      "name": "Packaged Goods › Breakfast Cereals",
+      "uri": "/grocery/pr?marketplace=HYPERLOCAL&sort=discount&sid=73z&p[]=facets.category[]=73z/u0u&p[]=facets.category[]=73z/u0u/bx9/"
+    },
+    {
+      "name": "Packaged Goods › Jam and Honey",
+      "uri": "/grocery/pr?marketplace=HYPERLOCAL&sort=discount&sid=73z&p[]=facets.category[]=73z/u0u&p[]=facets.category[]=73z/u0u/j4e/"
+    },
+    {
+      "name": "Packaged Goods › Cooking Sauces and Vinegar",
+      "uri": "/grocery/pr?marketplace=HYPERLOCAL&sort=discount&sid=73z&p[]=facets.category[]=73z/u0u&p[]=facets.category[]=73z/u0u/wd7/"
+    },
+    {
+      "name": "Packaged Goods › Baking Essentials",
+      "uri": "/grocery/pr?marketplace=HYPERLOCAL&sort=discount&sid=73z&p[]=facets.category[]=73z/u0u&p[]=facets.category[]=73z/u0u/td1/"
+    },
+    {
+      "name": "Personal Care & Wellness › Soaps and Body Wash",
+      "uri": "/grocery/pr?marketplace=HYPERLOCAL&sort=discount&sid=73z&p[]=facets.category[]=73z/njl&p[]=facets.category[]=73z/njl/sn6/"
+    },
+    {
+      "name": "Personal Care & Wellness › Hair Care",
+      "uri": "/grocery/pr?marketplace=HYPERLOCAL&sort=discount&sid=73z&p[]=facets.category[]=73z/njl&p[]=facets.category[]=73z/njl/vpw/"
+    },
+    {
+      "name": "Personal Care & Wellness › Oral Care",
+      "uri": "/grocery/pr?marketplace=HYPERLOCAL&sort=discount&sid=73z&p[]=facets.category[]=73z/njl&p[]=facets.category[]=73z/njl/2s3/"
+    },
+    {
+      "name": "Personal Care & Wellness › Deos, Perfumes and Talcs",
+      "uri": "/grocery/pr?marketplace=HYPERLOCAL&sort=discount&sid=73z&p[]=facets.category[]=73z/njl&p[]=facets.category[]=73z/njl/np3/"
+    },
+    {
+      "name": "Personal Care & Wellness › Creams, Lotions Skin Care",
+      "uri": "/grocery/pr?marketplace=HYPERLOCAL&sort=discount&sid=73z&p[]=facets.category[]=73z/njl&p[]=facets.category[]=73z/njl/n3m/"
+    },
+    {
+      "name": "Personal Care & Wellness › Kajal and Makeup",
+      "uri": "/grocery/pr?marketplace=HYPERLOCAL&sort=discount&sid=73z&p[]=facets.category[]=73z/njl&p[]=facets.category[]=73z/njl/lzq/"
+    },
+    {
+      "name": "Personal Care & Wellness › Sanitary Needs",
+      "uri": "/grocery/pr?marketplace=HYPERLOCAL&sort=discount&sid=73z&p[]=facets.category[]=73z/njl&p[]=facets.category[]=73z/njl/tlj/"
+    },
+    {
+      "name": "Personal Care & Wellness › Wellness and Common Pharma",
+      "uri": "/grocery/pr?marketplace=HYPERLOCAL&sort=discount&sid=73z&p[]=facets.category[]=73z/njl&p[]=facets.category[]=73z/njl/07d/"
+    },
+    {
+      "name": "Personal Care & Wellness › Shaving Needs",
+      "uri": "/grocery/pr?marketplace=HYPERLOCAL&sort=discount&sid=73z&p[]=facets.category[]=73z/njl&p[]=facets.category[]=73z/njl/nw3/"
+    },
+    {
+      "name": "Baby Care › Diapers and Wipes",
+      "uri": "/grocery/pr?marketplace=HYPERLOCAL&sort=discount&sid=73z&p[]=facets.category[]=73z/njl&p[]=facets.category[]=73z/njl/smb/"
+    },
+    {
+      "name": "Baby Care › Baby Food",
+      "uri": "/grocery/pr?marketplace=HYPERLOCAL&sort=discount&sid=73z&p[]=facets.category[]=73z/njl&p[]=facets.category[]=73z/njl/2jj/"
+    },
+    {
+      "name": "Baby Care › Baby Bath and Skin Care",
+      "uri": "/grocery/pr?marketplace=HYPERLOCAL&sort=discount&sid=73z&p[]=facets.category[]=73z/njl&p[]=facets.category[]=73z/njl/m1f/"
+    },
+    {
+      "name": "Fruits and Vegetables › Fruits",
+      "uri": "/grocery/pr?marketplace=HYPERLOCAL&sort=discount&sid=73z&p[]=facets.category[]=73z/mk9&p[]=facets.category[]=73z/mk9/w9z/"
+    },
+    {
+      "name": "Fruits and Vegetables › Vegetables",
+      "uri": "/grocery/pr?marketplace=HYPERLOCAL&sort=discount&sid=73z&p[]=facets.category[]=73z/mk9&p[]=facets.category[]=73z/mk9/aiw/"
+    },
+    {
+      "name": "Household Care › Detergents and Laundry",
+      "uri": "/grocery/pr?marketplace=HYPERLOCAL&sort=discount&sid=73z&p[]=facets.category[]=73z/cwl&p[]=facets.category[]=73z/cwl/2z2/"
+    },
+    {
+      "name": "Household Care › Utensil Cleaners",
+      "uri": "/grocery/pr?marketplace=HYPERLOCAL&sort=discount&sid=73z&p[]=facets.category[]=73z/cwl&p[]=facets.category[]=73z/cwl/bdc/"
+    },
+    {
+      "name": "Household Care › Floor and Other Cleaners",
+      "uri": "/grocery/pr?marketplace=HYPERLOCAL&sort=discount&sid=73z&p[]=facets.category[]=73z/cwl&p[]=facets.category[]=73z/cwl/u3c/"
+    },
+    {
+      "name": "Household Care › Repellents and Fresheners",
+      "uri": "/grocery/pr?marketplace=HYPERLOCAL&sort=discount&sid=73z&p[]=facets.category[]=73z/cwl&p[]=facets.category[]=73z/cwl/qz9/"
+    },
+    {
+      "name": "Household Care › Paper and Disposables",
+      "uri": "/grocery/pr?marketplace=HYPERLOCAL&sort=discount&sid=73z&p[]=facets.category[]=73z/cwl&p[]=facets.category[]=73z/cwl/2wc/"
+    },
+    {
+      "name": "Household Care › Basic Electricals",
+      "uri": "/grocery/pr?marketplace=HYPERLOCAL&sort=discount&sid=73z&p[]=facets.category[]=73z/cwl&p[]=facets.category[]=73z/cwl/0s4/"
+    },
+    {
+      "name": "Home & Kitchen › Kitchen Tools and Appliances",
+      "uri": "/grocery/pr?marketplace=HYPERLOCAL&sort=discount&sid=73z&p[]=facets.category[]=73z/uyk&p[]=facets.category[]=73z/uyk/hho/"
+    },
+    {
+      "name": "Home & Kitchen › Cookware and Serveware",
+      "uri": "/grocery/pr?marketplace=HYPERLOCAL&sort=discount&sid=73z&p[]=facets.category[]=73z/uyk&p[]=facets.category[]=73z/uyk/vdx/"
+    },
+    {
+      "name": "Home & Kitchen › Home Utilities",
+      "uri": "/grocery/pr?marketplace=HYPERLOCAL&sort=discount&sid=73z&p[]=facets.category[]=73z/uyk/sgh&p[]=facets.category[]=73z/uyk/sgh/lbh/"
+    },
+    {
+      "name": "Home & Kitchen › Home Organisers",
+      "uri": "/grocery/pr?marketplace=HYPERLOCAL&sort=discount&sid=73z&p[]=facets.category[]=73z/uyk/sgh&p[]=facets.category[]=73z/uyk/sgh/ib1/"
+    },
+    {
+      "name": "Home & Kitchen › Bath and Bed Essentials",
+      "uri": "/grocery/pr?marketplace=HYPERLOCAL&sort=discount&sid=73z&p[]=facets.category[]=73z/uyk&p[]=facets.category[]=73z/uyk/6f4/"
+    },
+    {
+      "name": "Home & Kitchen › Hand Tools",
+      "uri": "/grocery/pr?marketplace=HYPERLOCAL&sort=discount&sid=73z&p[]=facets.category[]=73z/uyk/sgh&p[]=facets.category[]=73z/uyk/sgh/nlf/"
+    },
+    {
+      "name": "Electronics & Gadgets › Speakers & Earphones",
+      "uri": "/hyperlocal/Speakers%20nd%20Earphones/pr?sid=hloc%2F0039&marketplace=HYPERLOCAL&sort=discount"
+    },
+    {
+      "name": "Electronics & Gadgets › Smartwatches & Wearables",
+      "uri": "/ajy/~cs-n07lff2ctz/pr?sid=ajy&marketplace=HYPERLOCAL&collection-tab-name=Smartwatches&sort=discount"
+    },
+    {
+      "name": "Electronics & Gadgets › Kitchen & Home Appliances",
+      "uri": "/j9e/abm/~cs-sg12jxivk6/pr?sid=j9e%2Cabm&marketplace=HYPERLOCAL&collection-tab-name=Appliances&sort=discount"
+    },
+    {
+      "name": "Ice Cream & Desserts › Ice Creams & Desserts",
+      "uri": "/hyperlocal/IceCream-Desserts/pr?sid=hloc%2F0034&marketplace=HYPERLOCAL&sort=discount"
+    },
+    {
+      "name": "Ice Cream & Desserts › Sweets & Mithai",
+      "uri": "/hyperlocal/hloc/0806/pr?sid=hloc%2F0081%2F0806&marketplace=HYPERLOCAL&sort=discount"
+    },
+    {
+      "name": "Toys, Games & Sports › Toys & Games",
+      "uri": "/hyperlocal/Toys-Games/pr?sid=hloc%2F0028&marketplace=HYPERLOCAL&sort=discount"
+    },
+    {
+      "name": "Toys, Games & Sports › Sports & Fitness",
+      "uri": "/hyperlocal/Sports-Fitness/pr?sid=hloc%2F0036&marketplace=HYPERLOCAL&sort=discount"
+    },
+    {
+      "name": "Office and School Supplies",
+      "uri": "/grocery/office-school-supplies/pr?marketplace=HYPERLOCAL&sort=discount&sid=73z,pyy&p[]=facets.category[]=73z&p[]=facets.category[]=73z/pyy/"
+    },
+    {
+      "name": "Fashion & Accessories",
+      "uri": "/hyperlocal/Fashion-Accessories/pr?sid=hloc%2F0026&marketplace=HYPERLOCAL&sort=discount"
+    },
+    {
+      "name": "Chicken, Meat & Fish",
+      "uri": "/hyperlocal/hloc/3106/pr?sid=hloc%2F7n35&marketplace=HYPERLOCAL&sort=discount"
+    },
+    {
+      "name": "Paan Corner & Refreshers",
+      "uri": "/hyperlocal/hloc/4901/pr?sid=hloc%2F0049%2F4901&marketplace=HYPERLOCAL&sort=discount"
+    }
+  ],
+  "trusted_cap": 70,
+  "trusted_brands": [
+    "sony",
+    "jbl",
+    "samsung",
+    "apple",
+    "oneplus",
+    "philips",
+    "prestige",
+    "hawkins",
+    "milton",
+    "cello",
+    "borosil",
+    "pigeon",
+    "pediasure",
+    "toblerone",
+    "smoor",
+    "cadbury",
+    "nestle",
+    "amul",
+    "dettol",
+    "johnson's",
+    "johnsons",
+    "eveready",
+    "haldiram's",
+    "unibic",
+    "skinq",
+    "himalaya",
+    "dove",
+    "nivea",
+    "loreal",
+    "l'oreal",
+    "garnier"
+  ]
+}

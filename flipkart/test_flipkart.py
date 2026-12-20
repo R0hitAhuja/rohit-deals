@@ -1,0 +1,359 @@
+"""Unit tests for flipkart/flipkart.py."""
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import flipkart  # noqa: E402
+
+
+def _rome_std_item(pid="P1", title="Fortune Oil 1L", fsp=100, mrp=250, disc=60, disp="IN_STOCK", brand="Fortune"):
+    return {
+        "productInfo": {
+            "value": {
+                "listingId": f"L_{pid}",
+                "baseUrl": f"/fortune-oil/p/{pid}?pid={pid}",
+                "titles": {"title": title, "superTitle": brand},
+                "pricing": {
+                    "finalPrice": {"value": fsp},
+                    "prices": [{"priceType": "MRP", "value": mrp}],
+                    "totalDiscount": disc,
+                },
+                "availability": {"displayState": disp},
+            }
+        }
+    }
+
+
+def _wrap_slots(items):
+    return {"RESPONSE": {"slots": [{"slotData": {"widget": {"data": {"products": items}}}}]}}
+
+
+class ParseTests(unittest.TestCase):
+    def test_standard_format_and_oos(self):
+        data = _wrap_slots([
+            _rome_std_item("P1", "Oil", 100, 350, 71),
+            _rome_std_item("P2", "Ghee", 100, 350, 71, disp="OUT_OF_STOCK"),
+        ])
+        got = flipkart.parse_products(data, cat="Ghee")
+        self.assertEqual(len(got), 2)
+        self.assertFalse(got[0]["outOfStock"])
+        self.assertTrue(got[1]["outOfStock"])
+        self.assertIn("marketplace=HYPERLOCAL", got[0]["url"])
+        self.assertIn("lid=L_P1", got[0]["url"])
+
+    def test_dls_snb_and_swatches(self):
+        data = {
+            "RESPONSE": {
+                "slots": [{
+                    "widget": {
+                        "data": {
+                            "dlsData": {
+                                "MRCSV_0": {
+                                    "value": [{
+                                        "value": {
+                                            "snb_hl_text_0": {
+                                                "value": {
+                                                    "label_0": {"value": {"text": "Tata Salt"}},
+                                                    "label_2": {"value": {"text": "75% off"}},
+                                                    "label_3": {"value": {"text": "₹100"}},
+                                                    "label_4": {"value": {"text": "₹25"}},
+                                                }
+                                            },
+                                            "col_0": {"action": {"url": "/tata-salt/p/itm1?pid=TS1"}},
+                                            "stepperData_0": {
+                                                "action": {
+                                                    "params": {
+                                                        "shopId": "S1",
+                                                        "listingId": "L1",
+                                                        "widgetData": {
+                                                            "data": {
+                                                                "dlsData": {
+                                                                    "swatch_list_0_0": {
+                                                                        "value": {
+                                                                            "scrollToListData_0": {
+                                                                                "value": [{
+                                                                                    "value": {
+                                                                                        "stepperData_0": {
+                                                                                            "action": {
+                                                                                                "params": {
+                                                                                                    "productId": "TS2",
+                                                                                                    "listingId": "L2",
+                                                                                                    "attributeValue": "2 kg",
+                                                                                                    "fspUnlocked": 45,
+                                                                                                    "mrp": 200,
+                                                                                                    "discountPercentage": "78%",
+                                                                                                }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }]
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        },
+                                                    },
+                                                    "tracking": {"isAvailable": "true"},
+                                                }
+                                            },
+                                        }
+                                    }]
+                                }
+                            }
+                        }
+                    }
+                }]
+            }
+        }
+        got = flipkart.parse_products(data, cat="Salt")
+        self.assertEqual(len(got), 2)
+        self.assertEqual(got[0]["price"], 25.0)
+        self.assertEqual(got[0]["mrp"], 100.0)
+        self.assertEqual(got[0]["discount"], 75)
+        self.assertIn("shopId=S1", got[0]["url"])
+        self.assertEqual(got[1]["id"], "pid_TS2")
+        self.assertIn("(2 kg)", got[1]["name"])
+        self.assertEqual(got[1]["discount"], 78)
+
+    def test_dls_product_card_case_b(self):
+        data = {
+            "RESPONSE": {
+                "slots": [{
+                    "widget": {
+                        "data": {
+                            "dlsData": {
+                                "gridData_1": {
+                                    "value": [{
+                                        "value": {
+                                            "hp_reco_pmu_product-card": {
+                                                "value": {
+                                                    "label_2": {"value": {"text": "Cadbury Dairy Milk"}},
+                                                    "label_4": {"value": {"text": "₹200"}},
+                                                    "label_5": {"value": {"text": "₹50"}},
+                                                    "label_15": {"value": {"text": "75% off"}},
+                                                    "box_5": {"action": {"url": "/cdm/p/itm9?pid=C9"}},
+                                                    "button_0": {"value": {"text": "Notify Me", "actionType": "NOTIFY_ME"}},
+                                                }
+                                            }
+                                        }
+                                    }]
+                                }
+                            }
+                        }
+                    }
+                }]
+            }
+        }
+        got = flipkart.parse_products(data)
+        self.assertEqual(len(got), 1)
+        self.assertTrue(got[0]["outOfStock"])
+        self.assertEqual(got[0]["price"], 50.0)
+        self.assertEqual(got[0]["mrp"], 200.0)
+
+    def test_concatenated_mrp_fix_and_missing_mrp(self):
+        p = flipkart._normalize("Widget", 472, 75037, 37, "", False)
+        self.assertEqual(p["mrp"], 750.0)
+        self.assertEqual(p["discount"], 37)
+        p2 = flipkart._normalize("Widget2", 100, 0, 50, "", False)
+        self.assertEqual(p2["price"], 100.0)
+        self.assertEqual(p2["mrp"], 200.0)
+
+    def test_sanitize_and_build_page_uri(self):
+        u = flipkart.build_page_uri("/grocery/pr?sid=73z/bpe&marketplace=HYPERLOCAL", 2)
+        self.assertIn("sid=73z%2Fbpe", u)
+        self.assertIn("page=2", u)
+        self.assertIn("sort=discount", u)
+
+    def test_extract_subcategories_keeps_all(self):
+        data = {
+            "RESPONSE": {
+                "slots": [{
+                    "widget": {
+                        "type": "STICKY_NAVIGATION_CARD_WIDGET",
+                        "data": {
+                            "renderableComponents": [
+                                {"action": {"url": "/hyperlocal/diapers/pr?sid=73z/d"}, "value": {"contentTitle": {"text": "Baby Diapers"}}},
+                                {"action": {"url": "/hyperlocal/snacks/pr?sid=73z/s"}, "value": {"contentTitle": {"text": "Snacks"}}},
+                            ]
+                        },
+                    }
+                }]
+            }
+        }
+        subs = flipkart.extract_subcategories(data)
+        self.assertEqual(len(subs), 2)
+        self.assertEqual(subs[0]["name"], "Baby Diapers")
+
+
+class RulesAndFlowTests(unittest.TestCase):
+    def test_blacklist_and_trinkets_and_flash(self):
+        self.assertTrue(flipkart.is_blacklisted({"name": "Spigen Back Cover for iPhone 15"}))
+        self.assertTrue(flipkart.is_blacklisted({"name": "Designer Rakhi Combo"}))
+        self.assertTrue(flipkart.is_blacklisted({"name": "FKM Envelopes"}))
+        self.assertTrue(flipkart.is_blacklisted({"name": "Hookah Mouth Tip"}))
+        self.assertFalse(flipkart.is_blacklisted({"name": "Relish Tomato Ketchup"}))
+        self.assertFalse(flipkart.is_deal({"name": "FKM Envelopes", "price": 1, "mrp": 1, "discount": 0, "cat": "Office", "brand": "", "outOfStock": False}))
+        self.assertFalse(flipkart.is_deal({"name": "Nui Oxidised Studs", "price": 59, "mrp": 899, "discount": 93, "cat": "home", "brand": "Nui", "outOfStock": False}))
+        self.assertTrue(flipkart.is_deal({"name": "Mystery Loot Item", "price": 3, "mrp": 100, "discount": 97, "cat": "snacks", "brand": "X", "outOfStock": False}))
+
+    def test_inflated_and_trusted_brand_thresholds(self):
+        # Fire-Boltt (95% bar): 90% blocked, 95% allowed
+        fb = {"name": "Fire-Boltt Legacy Smartwatch", "brand": "Fire-Boltt", "cat": "Electronics", "price": 1999, "mrp": 21000, "outOfStock": False}
+        self.assertFalse(flipkart.is_deal(dict(fb, discount=90)))
+        self.assertTrue(flipkart.is_deal(dict(fb, discount=95)))
+        # boAt (92% bar): 89% blocked, 92% allowed
+        bt = {"name": "boAt Airdopes 141", "brand": "boAt", "cat": "Electronics", "price": 899, "mrp": 4490, "outOfStock": False}
+        self.assertFalse(flipkart.is_deal(dict(bt, discount=89)))
+        self.assertTrue(flipkart.is_deal(dict(bt, discount=92)))
+        # Mivi / Number / Zebronics (92% bar): 85% blocked
+        mv = {"name": "Mivi SuperPods Hype TWS", "brand": "Mivi", "cat": "Electronics", "price": 1199, "mrp": 5999, "discount": 85, "outOfStock": False}
+        self.assertFalse(flipkart.is_deal(mv))
+        # Skullcandy removed from trusted_brands: gets Electronics 90% bar
+        sk = {"name": "Skullcandy Ink'D Earbuds", "brand": "Skullcandy", "cat": "Electronics", "price": 1999, "mrp": 9999, "discount": 80, "outOfStock": False}
+        self.assertEqual(flipkart.needed_pct(sk), 90.0)
+        self.assertFalse(flipkart.is_deal(sk))
+        # Sony (trusted cap 70%) inside 90% Electronics category: 80% ALLOWED
+        sn = {"name": "Sony WH-CH520 Headphones", "brand": "Sony", "cat": "Electronics", "price": 1999, "mrp": 5990, "discount": 80, "outOfStock": False}
+        self.assertEqual(flipkart.needed_pct(sn), 70.0)
+        self.assertTrue(flipkart.is_deal(sn))
+
+    def test_near_miss_tracking_and_dedup(self):
+        with tempfile.TemporaryDirectory() as td:
+            db = flipkart.db_open(os.path.join(td, "fk.db"))
+            nm = {"id": "pid_NM", "name": "Tata Sampann Moong Dal", "brand": "Tata", "cat": "Staples",
+                  "sub": "Dal", "price": 100.0, "mrp": 200.0, "discount": 50, "outOfStock": False, "url": ""}
+            # Bar for Staples is 60%, NEAR_PCT=15 -> 50% IS a near miss
+            self.assertTrue(flipkart.is_near_miss(nm))
+            # Out of stock, deal, and >15% below bar are NOT near misses
+            self.assertFalse(flipkart.is_near_miss(dict(nm, outOfStock=True)))
+            self.assertFalse(flipkart.is_near_miss(dict(nm, discount=60)))
+            self.assertFalse(flipkart.is_near_miss(dict(nm, discount=40)))
+            is_new1, need, rule = flipkart.note_near_miss(db, nm, 1000.0)
+            self.assertTrue(is_new1)
+            self.assertEqual(need, 60.0)
+            self.assertEqual(rule, "cat:staples")
+            is_new2, _, _ = flipkart.note_near_miss(db, nm, 2000.0)
+            self.assertFalse(is_new2)
+            row = db.execute("SELECT seen, rule FROM near_miss WHERE id='pid_NM'").fetchone()
+            self.assertEqual(row, (2, "cat:staples"))
+            db.close()
+
+    def test_preview_redirect_raises_blocked(self):
+        c = flipkart.FlipkartClient(pin=421005, cookie="")
+        fake = mock.Mock(status_code=200)
+        fake.json.return_value = {
+            "RESPONSE": {
+                "slots": [],
+                "pageMeta": {"redirectionObject": {"url": "https://www.flipkart.com/hyperlocal-preview-page?marketplace=HYPERLOCAL"}},
+            }
+        }
+        with mock.patch.object(c._c, "post", return_value=fake):
+            with self.assertRaises(flipkart.Blocked):
+                c.fetch_page("/grocery/pr?marketplace=HYPERLOCAL")
+        c.close()
+
+    def test_dry_run_never_marks_or_seeds(self):
+        class FakeClient:
+            def __init__(self):
+                self.requests = self.throttled = 0
+
+            def close(self):
+                pass
+
+            def fetch_page(self, uri):
+                self.requests += 1
+                return _wrap_slots([_rome_std_item("D1", "Amul Ghee", 100, 400, 75, brand="Amul")])
+
+        with tempfile.TemporaryDirectory() as td:
+            db = flipkart.db_open(os.path.join(td, "fk.db"))
+            sent = []
+            with mock.patch.object(flipkart, "MODE", "log"), \
+                 mock.patch.object(flipkart, "SOURCES", [{"name": "Ghee", "uri": "/ghee"}]), \
+                 mock.patch.object(flipkart, "DISCOVER_SUBS", False):
+                st = flipkart.run_once(db, client_factory=FakeClient, send=lambda t: (sent.append(t), True)[1])
+            self.assertEqual(st["deals"], 1)
+            self.assertEqual(st["sent"], 1)
+            self.assertFalse(flipkart.seeded(db))
+            row = db.execute("SELECT alerted_price FROM items WHERE id='pid_D1'").fetchone()
+            self.assertIsNone(row[0])
+            db.close()
+
+    def test_silent_seed_marks_only_in_stock_deals(self):
+        class FakeClient:
+            def __init__(self):
+                self.requests = self.throttled = 0
+
+            def close(self):
+                pass
+
+            def fetch_page(self, uri):
+                self.requests += 1
+                return _wrap_slots([
+                    _rome_std_item("IN_DEAL", "Oil A", 100, 400, 75, disp="IN_STOCK", brand="Amul"),
+                    _rome_std_item("OOS_DEAL", "Oil B", 100, 400, 75, disp="OUT_OF_STOCK", brand="Amul"),
+                    _rome_std_item("NO_DEAL", "Oil C", 300, 400, 25, disp="IN_STOCK", brand="Amul"),
+                ])
+
+        with tempfile.TemporaryDirectory() as td:
+            db = flipkart.db_open(os.path.join(td, "fk.db"))
+            sent = []
+            with mock.patch.object(flipkart, "MODE", "send"), \
+                 mock.patch.object(flipkart, "SOURCES", [{"name": "Ghee", "uri": "/ghee"}]), \
+                 mock.patch.object(flipkart, "DISCOVER_SUBS", False):
+                st = flipkart.run_once(db, client_factory=FakeClient, send=lambda t: (sent.append(t), True)[1])
+            self.assertEqual(sent, [])
+            self.assertEqual(st["silent"], 1)
+            self.assertTrue(flipkart.seeded(db))
+            rows = dict(db.execute("SELECT id, alerted_price FROM items").fetchall())
+            self.assertEqual(rows["pid_IN_DEAL"], 100.0)
+            self.assertIsNone(rows["pid_OOS_DEAL"])
+            self.assertIsNone(rows["pid_NO_DEAL"])
+            db.close()
+
+    def test_comeback_and_no_higher_price_repeat(self):
+        with tempfile.TemporaryDirectory() as td:
+            db = flipkart.db_open(os.path.join(td, "fk.db"))
+            db.execute("INSERT INTO meta VALUES ('seeded', '1')")
+            p39 = {"id": "pid_P", "name": "Amul Paneer", "brand": "Amul", "cat": "Dairy", "sub": "",
+                   "price": 39.0, "mrp": 150.0, "discount": 74, "outOfStock": False, "url": ""}
+            p109 = dict(p39, price=109.0, discount=27)
+            p40 = dict(p39, price=40.0, discount=73)
+            self.assertTrue(flipkart.should_alert(db, p39))
+            flipkart.record(db, p39, 100)
+            flipkart.record_price(db, p39["id"], 39.0, 100)
+            flipkart.mark_alerted(db, p39, 100)
+            # Same price: no repeat
+            self.assertFalse(flipkart.should_alert(db, p39))
+            # Went up to 109 (5%+ higher)
+            flipkart.record(db, p109, 200)
+            flipkart.record_price(db, p109["id"], 109.0, 200)
+            # Higher than last alert (40 > 39): must NOT alert
+            self.assertFalse(flipkart.should_alert(db, p40))
+            # Returned at 39: MUST alert again
+            self.assertTrue(flipkart.should_alert(db, p39))
+            db.close()
+
+    def test_smart_discount_pagination_stops_early(self):
+        class FakeClient:
+            def __init__(self):
+                self.pages = []
+
+            def fetch_page(self, uri):
+                self.pages.append(uri)
+                if "page=2" in uri:
+                    return _wrap_slots([_rome_std_item(f"B{i}", f"B{i}", 60, 100, 40) for i in range(6)])
+                return _wrap_slots([_rome_std_item(f"A{i}", f"A{i}", 20, 100, 80) for i in range(6)])
+
+        c = FakeClient()
+        prods, _, n_pages = flipkart.fetch_source(c, {"name": "Snacks", "uri": "/snacks?sort=discount"}, max_pages=5)
+        self.assertEqual(n_pages, 2)
+        self.assertEqual(len(prods), 12)
+
+
+if __name__ == "__main__":
+    unittest.main()
