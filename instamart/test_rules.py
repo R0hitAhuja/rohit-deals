@@ -177,10 +177,13 @@ class Repeats(unittest.TestCase):
         instamart.record(self.db, it, 1000)
         instamart.record_price(self.db, "S1", 100, 1000)
         instamart.mark_alerted(self.db, it, 1000)
-        instamart.record_price(self.db, "S1", 120, 2000)  # deal ended (up 20%)
-        self.assertTrue(instamart.should_alert(self.db, it))
-        instamart.mark_alerted(self.db, it, 3000)
-        self.assertFalse(instamart.should_alert(self.db, it))  # must not repeat after re-alert
+        instamart.record_price(self.db, "S1", 120, 2000)  # only +20% (< 25% reset bar): no repeat
+        self.assertFalse(instamart.should_alert(self.db, it))
+        instamart.record_price(self.db, "S1", 140, 2500)  # +40% (>= 25%): reset!
+        self.assertFalse(instamart.should_alert(self.db, item("Plain tee", 140, 1000, spin="S1", thr=89)))  # at peak
+        self.assertTrue(instamart.should_alert(self.db, item("Plain tee", 105, 1000, spin="S1", thr=89)))   # above 100, still deal
+        instamart.mark_alerted(self.db, item("Plain tee", 105, 1000, spin="S1", thr=89), 3000)
+        self.assertFalse(instamart.should_alert(self.db, item("Plain tee", 105, 1000, spin="S1", thr=89)))  # no repeat after re-alert
 
     def test_unalerted_variant_does_not_trigger_deal_ended_from_sibling(self):
         a = item("Plain tee", 100, 1000, spin="A", ppid="P1", thr=89)

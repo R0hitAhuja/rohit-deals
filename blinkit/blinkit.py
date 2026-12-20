@@ -31,6 +31,7 @@ PAGES = int(os.getenv("BL_MAX_PAGES", os.getenv("BL_PAGES", "10")))
 STOP_MARGIN = float(os.getenv("BL_STOP_MARGIN", "5"))
 PAGE_LIMIT = int(os.getenv("BL_LIMIT", "15"))
 DROP_AGAIN_PCT = float(os.getenv("BL_DROP_AGAIN_PCT", "5"))
+RESET_RISE_PCT = float(os.getenv("BL_RESET_RISE_PCT", "25"))
 MAX_PRICE = float(os.getenv("BL_MAX_PRICE", "0"))
 HISTORY_DAYS = 30
 MAX_THROTTLE_STREAK = 5
@@ -619,8 +620,8 @@ def seeded(db: sqlite3.Connection) -> bool:
 
 
 def should_alert(db: sqlite3.Connection, item: dict) -> bool:
-    """Alert once per product, again when DROP_AGAIN_PCT cheaper, or when the deal ended (seen DROP_AGAIN_PCT
-    above alerted_price after alert_ts) and returned at or below alerted_price."""
+    """Alert once per product, again when DROP_AGAIN_PCT cheaper, OR after jumping RESET_RISE_PCT+ above
+    alerted_price and dropping DROP_AGAIN_PCT+ from that peak (same rule across all 5 scanners)."""
     if not is_deal(item):
         return False
     row = db.execute("SELECT alerted_price, alert_ts FROM items WHERE id=?", (item["id"],)).fetchone()
@@ -629,10 +630,9 @@ def should_alert(db: sqlite3.Connection, item: dict) -> bool:
     cut = 1 - DROP_AGAIN_PCT / 100
     if item["price"] <= row[0] * cut:
         return True
-    if item["price"] > row[0] + 0.005:
-        return False
-    return db.execute("SELECT 1 FROM runs WHERE id=? AND last_ts>? AND price>=? LIMIT 1",
-                      (item["id"], row[1] or 0, row[0] * (1 + DROP_AGAIN_PCT / 100))).fetchone() is not None
+    peak_row = db.execute("SELECT MAX(price) FROM runs WHERE id=? AND last_ts>?", (item["id"], row[1] or 0)).fetchone()
+    peak = peak_row[0] if peak_row else None
+    return peak is not None and peak >= row[0] * (1 + RESET_RISE_PCT / 100) and item["price"] <= peak * cut
 
 
 def record(db: sqlite3.Connection, item: dict, now: float) -> None:

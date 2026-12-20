@@ -43,6 +43,7 @@ ALERT_PCT = float(os.getenv("IM_ALERT_PCT", "60"))
 # made-up MRPs (Bersache, Neemans, Doctor Extra Soft checked: normal prices), so Fashion needs 80%+ off.
 CATEGORY_ALERT_PCT = {"Fashion": 80.0}
 DROP_AGAIN_PCT = 5.0  # alert the same product again only if its price is this much lower than at its last alert
+RESET_RISE_PCT = 25.0  # or after it jumped at least this much above alerted_price and dropped 5%+ from that peak
 MODE = os.getenv("IM_MODE", "log")
 INTERVAL_S = int(os.getenv("IM_INTERVAL_MIN", "60")) * 60
 DB_PATH = os.getenv("DB_PATH", str(BASE / "data" / "instamart.db"))
@@ -699,11 +700,10 @@ def alert_block(it: dict) -> str:
 
 
 def should_alert(db: sqlite3.Connection, it: dict) -> bool:
-    """A deal is sent once per product, counting all its sizes and colours together, and again when the price is
-    DROP_AGAIN_PCT lower than the cheapest price already alerted for it (or than this variant's last alert), or when
-    the deal ended in between: seen DROP_AGAIN_PCT above this variant's last alerted price since that alert (user,
-    19 Dec: a deal that comes back at the same price after going up should alert again). Never above the last alerted
-    price."""
+    """A deal is sent once per product (counting all sizes/colours together), and again when DROP_AGAIN_PCT cheaper
+    than the cheapest alerted price (or this variant's last alert), OR when this exact variant jumped RESET_RISE_PCT+
+    above its last alerted price and dropped DROP_AGAIN_PCT+ from that peak (user, 20 Dec: any qualifying comeback
+    price alerts, e.g. 245 -> 350 -> 250 or 245 -> 1000 -> 250, while blocking 12 -> 13 jitter and peak repeats)."""
     import rules
     if not it["in"] or alert_block(it):
         return False
@@ -721,13 +721,18 @@ def should_alert(db: sqlite3.Connection, it: dict) -> bool:
         return False
     if it["price"] <= last[0] * cut:
         return True
-    return it["price"] <= last[0] + 0.005 and deal_ended(db, it["spin"], last[0], last[1] or 0)
+    return deal_ended(db, it["spin"], last[0], last[1] or 0, it["price"])
 
 
-def deal_ended(db: sqlite3.Connection, spin: str, alerted: float, alert_ts: float) -> bool:
-    """Seen DROP_AGAIN_PCT or more above the alerted price after that alert."""
-    return db.execute("SELECT 1 FROM runs WHERE spin=? AND last_ts>? AND price>=? LIMIT 1",
-                      (spin, alert_ts, alerted * (1 + DROP_AGAIN_PCT / 100))).fetchone() is not None
+def deal_ended(db: sqlite3.Connection, spin: str, alerted: float, alert_ts: float, current: float | None = None) -> bool:
+    """Seen RESET_RISE_PCT+ above alerted price after alert_ts, and (if current given) dropped DROP_AGAIN_PCT+ from peak."""
+    row = db.execute("SELECT MAX(price) FROM runs WHERE spin=? AND last_ts>?", (spin, alert_ts)).fetchone()
+    peak = row[0] if row else None
+    if peak is None or peak < alerted * (1 + RESET_RISE_PCT / 100):
+        return False
+    if current is not None:
+        return current <= peak * (1 - DROP_AGAIN_PCT / 100)
+    return True
 
 
 def device_alert(db: sqlite3.Connection, it: dict, now: float) -> tuple[str, float]:

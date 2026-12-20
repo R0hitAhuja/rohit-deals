@@ -682,20 +682,24 @@ def is_deal(item: dict) -> bool:
     return item["discount"] >= needed_pct(item) and (MAX_PRICE <= 0 or item["price"] <= MAX_PRICE)
 
 
+DROP_AGAIN_PCT = 5.0
+RESET_RISE_PCT = 25.0
+
+
 def should_alert(db: sqlite3.Connection, item: dict) -> bool:
+    """Alert once per product, again when DROP_AGAIN_PCT cheaper, OR after jumping RESET_RISE_PCT+ above
+    alerted_price and dropping DROP_AGAIN_PCT+ from that peak (same rule across all 5 scanners)."""
     if not is_deal(item):
         return False
-    """Again after an alert when 5% cheaper, or when the deal ended in between: seen 5% above the alerted price
-    since that alert (user, 19 Dec: a deal that comes back at the same price after going up should alert again)."""
     row = db.execute("SELECT alerted_price, alert_ts FROM items WHERE id=?", (item["id"],)).fetchone()
     if not row or row[0] is None:
         return True
-    if item["price"] < row[0] * 0.95:
+    cut = 1 - DROP_AGAIN_PCT / 100
+    if item["price"] <= row[0] * cut:
         return True
-    if item["price"] > row[0] + 0.005:
-        return False  # never above the price already alerted
-    return db.execute("SELECT 1 FROM runs WHERE id=? AND last_ts>? AND price>=? LIMIT 1",
-                      (item["id"], row[1] or 0, row[0] * 1.05)).fetchone() is not None
+    peak_row = db.execute("SELECT MAX(price) FROM runs WHERE id=? AND last_ts>?", (item["id"], row[1] or 0)).fetchone()
+    peak = peak_row[0] if peak_row else None
+    return peak is not None and peak >= row[0] * (1 + RESET_RISE_PCT / 100) and item["price"] <= peak * cut
 
 
 def record(db: sqlite3.Connection, item: dict, now: float) -> None:

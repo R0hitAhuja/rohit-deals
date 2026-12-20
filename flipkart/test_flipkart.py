@@ -315,27 +315,43 @@ class RulesAndFlowTests(unittest.TestCase):
             self.assertIsNone(rows["pid_NO_DEAL"])
             db.close()
 
-    def test_comeback_and_no_higher_price_repeat(self):
+    def test_comeback_and_jitter_rules(self):
         with tempfile.TemporaryDirectory() as td:
             db = flipkart.db_open(os.path.join(td, "fk.db"))
             db.execute("INSERT INTO meta VALUES ('seeded', '1')")
-            p39 = {"id": "pid_P", "name": "Amul Paneer", "brand": "Amul", "cat": "Dairy", "sub": "",
-                   "price": 39.0, "mrp": 150.0, "discount": 74, "outOfStock": False, "url": ""}
-            p109 = dict(p39, price=109.0, discount=27)
-            p40 = dict(p39, price=40.0, discount=73)
-            self.assertTrue(flipkart.should_alert(db, p39))
-            flipkart.record(db, p39, 100)
-            flipkart.record_price(db, p39["id"], 39.0, 100)
-            flipkart.mark_alerted(db, p39, 100)
+            p245 = {"id": "pid_P", "name": "Pediasure", "brand": "Pediasure", "cat": "Tea & Coffee", "sub": "",
+                    "price": 245.0, "mrp": 1245.0, "discount": 80, "outOfStock": False, "url": ""}
+            self.assertTrue(flipkart.should_alert(db, p245))
+            flipkart.record(db, p245, 100)
+            flipkart.record_price(db, p245["id"], 245.0, 100)
+            flipkart.mark_alerted(db, p245, 100)
             # Same price: no repeat
-            self.assertFalse(flipkart.should_alert(db, p39))
-            # Went up to 109 (5%+ higher)
-            flipkart.record(db, p109, 200)
-            flipkart.record_price(db, p109["id"], 109.0, 200)
-            # Higher than last alert (40 > 39): must NOT alert
-            self.assertFalse(flipkart.should_alert(db, p40))
-            # Returned at 39: MUST alert again
-            self.assertTrue(flipkart.should_alert(db, p39))
+            self.assertFalse(flipkart.should_alert(db, p245))
+            # Jumped 25%+ to 350 (+43%, still a deal)
+            p350 = dict(p245, price=350.0, discount=72)
+            flipkart.record(db, p350, 200)
+            flipkart.record_price(db, p350["id"], 350.0, 200)
+            # Sitting at 350 (peak): must NOT alert
+            self.assertFalse(flipkart.should_alert(db, p350))
+            # Dropped back to 250 (5%+ below 350, still meets 60% bar): MUST alert even though 250 > 245
+            p250 = dict(p245, price=250.0, discount=80)
+            self.assertTrue(flipkart.should_alert(db, p250))
+            # Same for big jump to 1000 then back to 250 or 245, and blocked at 600 (below 60% bar)
+            flipkart.mark_alerted(db, p250, 300)
+            p1000 = dict(p245, price=1000.0, discount=20)
+            flipkart.record(db, p1000, 400)
+            flipkart.record_price(db, p1000["id"], 1000.0, 400)
+            self.assertFalse(flipkart.should_alert(db, dict(p245, price=600.0, discount=52)))
+            self.assertTrue(flipkart.should_alert(db, p245))
+            self.assertTrue(flipkart.should_alert(db, p250))
+            # Small jitter: 12 -> 13 (+8% < 25%) -> 12 must NOT alert
+            j12 = {"id": "pid_J", "name": "Snack", "brand": "X", "cat": "Snacks", "sub": "",
+                   "price": 12.0, "mrp": 50.0, "discount": 76, "outOfStock": False, "url": ""}
+            flipkart.record(db, j12, 100)
+            flipkart.record_price(db, j12["id"], 12.0, 100)
+            flipkart.mark_alerted(db, j12, 100)
+            flipkart.record_price(db, j12["id"], 13.0, 200)
+            self.assertFalse(flipkart.should_alert(db, j12))
             db.close()
 
     def test_smart_discount_pagination_stops_early(self):
