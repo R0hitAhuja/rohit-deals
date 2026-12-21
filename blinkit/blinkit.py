@@ -33,6 +33,8 @@ PAGE_LIMIT = int(os.getenv("BL_LIMIT", "15"))
 DROP_AGAIN_PCT = float(os.getenv("BL_DROP_AGAIN_PCT", "5"))
 RESET_RISE_PCT = float(os.getenv("BL_RESET_RISE_PCT", "25"))
 MAX_PRICE = float(os.getenv("BL_MAX_PRICE", "0"))
+ENABLE_PRICE_ERROR = os.getenv("BL_PRICE_ERROR_SCAN", "true").lower() in ("true", "1", "yes")
+LOOT_QUERIES = ("a", "e", "o")  # 1-page sort=price_asc sweep after real categories (catches low-MRP <= Rs 5 errors)
 HISTORY_DAYS = 30
 MAX_THROTTLE_STREAK = 5
 BACKOFF_S = (5, 15, 30, 60, 120)
@@ -279,14 +281,14 @@ class BlinkitClient:
             return parse_items(data, cat=cat, sub=sub)
         return []
 
-    def search_category(self, query: str, page: int = 0, limit: int = PAGE_LIMIT) -> list[dict]:
+    def search_category(self, query: str, page: int = 0, limit: int = PAGE_LIMIT, sort: str = "discount_desc") -> list[dict]:
         offset = page * limit
         url = (f"{ORIGIN}/v1/layout/search?q={up.quote(query)}&search_type=type_to_search"
-               f"&page_index={page}&offset={offset}&limit={limit}&oos_visibility=false&sort=discount_desc")
+               f"&page_index={page}&offset={offset}&limit={limit}&oos_visibility=false&sort={sort}")
         body = {
             "query": query, "q": query, "search_query": query,
             "page_index": page, "offset": offset, "limit": limit,
-            "oos_visibility": "false", "sort": "discount_desc",
+            "oos_visibility": "false", "sort": sort,
         }
         return self._post(url, body, label=query, cat=query)
 
@@ -456,14 +458,14 @@ class BlinkitBrowserClient:
                 raise Blocked("non-JSON reply in browser (possible bot check)")
         return []
 
-    def search_category(self, query: str, page: int = 0, limit: int = PAGE_LIMIT) -> list[dict]:
+    def search_category(self, query: str, page: int = 0, limit: int = PAGE_LIMIT, sort: str = "discount_desc") -> list[dict]:
         offset = page * limit
         url = (f"{ORIGIN}/v1/layout/search?q={up.quote(query)}&search_type=type_to_search"
-               f"&page_index={page}&offset={offset}&limit={limit}&oos_visibility=false&sort=discount_desc")
+               f"&page_index={page}&offset={offset}&limit={limit}&oos_visibility=false&sort={sort}")
         body = {
             "query": query, "q": query, "search_query": query,
             "page_index": page, "offset": offset, "limit": limit,
-            "oos_visibility": "false", "sort": "discount_desc",
+            "oos_visibility": "false", "sort": sort,
         }
         return self._post(url, body, label=query, cat=query)
 
@@ -792,6 +794,20 @@ def run_once(db: sqlite3.Connection, client: BlinkitClient | None = None, send=s
                 stats["categories"] += 1
                 n_items, n_pages, cat_deals = scan_paged(cat, lambda p, q=cat: client.search_category(q, page=p))
                 slog.info("bl_category", cat=cat, items=n_items, pages=n_pages, deals=cat_deals)
+        # 2. Trailing 1-page sort=price_asc sweep (after real categories so labels/bars apply properly)
+        if not only and ENABLE_PRICE_ERROR and hasattr(client, "search_category"):
+            loot_items: list[dict] = []
+            for q in LOOT_QUERIES:
+                try:
+                    got = client.search_category(q, page=0, sort="price_asc")
+                except TypeError:
+                    break  # simple fake client in unit tests without `sort` arg
+                loot_items += [it for it in (got or []) if 0 < it["price"] <= FLASH_PRICE]
+            if loot_items:
+                loot_deals = process_items("price-error", loot_items)
+                slog.info("bl_loot_scan", queries=len(LOOT_QUERIES), hits=len(loot_items), deals=loot_deals)
+            else:
+                slog.info("bl_loot_scan", queries=len(LOOT_QUERIES), hits=0, deals=0)
     except Blocked as e:
         stats["blocked"] = True
         slog.error("bl_blocked", why=str(e))

@@ -39,6 +39,7 @@ PAGES = int(os.getenv("IM_PAGES", "15"))  # safety cap; a subcategory normally s
 # requests (fixed 3 pages: 97% with 246; fixed 5 pages: 100% with 374; every page: 704).
 STOP_MARGIN = float(os.getenv("IM_STOP_MARGIN", "5"))
 ALERT_PCT = float(os.getenv("IM_ALERT_PCT", "60"))
+FLASH_PRICE = float(os.getenv("IM_FLASH_PRICE", "5"))  # as other 4 scanners: in-stock <= Rs 5 always alerts
 # 15 Dec 2026 (user: "Do what's recommended for both"): Fashion sent 86 of ~200 alerts, almost all small brands with
 # made-up MRPs (Bersache, Neemans, Doctor Extra Soft checked: normal prices), so Fashion needs 80%+ off.
 CATEGORY_ALERT_PCT = {"Fashion": 80.0}
@@ -686,16 +687,18 @@ def alert_pct(it: dict) -> float:
 
 def alert_block(it: dict) -> str:
     """Why an in-stock item is not a deal, or '' if it is: under its subcategory minimum, under its brand's minimum
-    (brands with made-up MRPs need 85-95%), or over its brand's price cap."""
+    (brands with made-up MRPs need 85-95%), or over its brand's price cap. Items <= FLASH_PRICE always alert."""
     import rules
+    cap = rules.brand_price_cap(it)
+    if cap and it["price"] > cap[1]:
+        return f"brand_cap:{cap[0]}"
+    if 0 < it["price"] <= FLASH_PRICE:
+        return ""
     if it["pct"] < alert_pct(it):
         return "below_min"
     b = rules.brand_threshold(it)
     if b and it["pct"] < b[1]:
         return f"brand_min:{b[0]}"
-    cap = rules.brand_price_cap(it)
-    if cap and it["price"] > cap[1]:
-        return f"brand_cap:{cap[0]}"
     return ""
 
 
