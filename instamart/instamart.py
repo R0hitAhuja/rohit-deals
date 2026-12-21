@@ -870,7 +870,8 @@ def run_once(db: sqlite3.Connection, client: Client | None = None, send=send_tel
                     return
                 n["sent"] += 1
             record(db, it, t0)
-            record_price(db, it["spin"], it["price"], now)
+            if it["in"]:
+                record_price(db, it["spin"], it["price"], now)
             if reason:
                 mark_alerted(db, it, now)
                 slog.info("device_alert", kind=kind, reason=reason, spin=it["spin"], price=it["price"],
@@ -880,7 +881,8 @@ def run_once(db: sqlite3.Connection, client: Client | None = None, send=send_tel
         alert = should_alert(db, it)
         history = history_line(db, it["spin"], now, it["price"]) if alert and not silent else ""
         record(db, it, t0)
-        record_price(db, it["spin"], it["price"], now)
+        if it["in"]:
+            record_price(db, it["spin"], it["price"], now)
         if alert and silent:
             n["silent"] += 1
             mark_alerted(db, it, now)

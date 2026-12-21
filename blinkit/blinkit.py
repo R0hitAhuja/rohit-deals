@@ -729,7 +729,8 @@ def run_once(db: sqlite3.Connection, client: BlinkitClient | None = None, send=s
             alert = should_alert(db, it)
             history = history_line(db, it["id"], now, it["price"]) if (alert and not silent) else ""
             record(db, it, now)
-            record_price(db, it["id"], it["price"], now)
+            if not it.get("outOfStock"):
+                record_price(db, it["id"], it["price"], now)
             if alert and silent:
                 stats["silent"] += 1
                 mark_alerted(db, it, now)

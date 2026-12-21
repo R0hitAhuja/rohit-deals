@@ -859,13 +859,15 @@ def run_once(db: sqlite3.Connection, browser: ZeptoBrowser | None = None, send=s
             now = time.time()
             if silent:
                 record(db, p, now)
-                record_price(db, p["id"], p["price"], now)
+                if not p.get("outOfStock"):
+                    record_price(db, p["id"], p["price"], now)
                 mark_alerted(db, p, now)
                 continue
             alert = should_alert(db, p)
             history = history_line(db, p["id"], now, p["price"]) if alert else ""
             record(db, p, now)
-            record_price(db, p["id"], p["price"], now)
+            if not p.get("outOfStock"):
+                record_price(db, p["id"], p["price"], now)
             if alert:
                 new_deals += 1
                 stats["deals"] += 1

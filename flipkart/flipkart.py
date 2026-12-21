@@ -1166,7 +1166,8 @@ def run_once(db: sqlite3.Connection, client_factory=None, send=send_telegram,
             alert = should_alert(db, it)
             history = history_line(db, it["id"], now, it["price"]) if (alert and not silent) else ""
             record(db, it, now)
-            record_price(db, it["id"], it["price"], now)
+            if not it.get("outOfStock"):
+                record_price(db, it["id"], it["price"], now)
             if is_near_miss(it):
                 is_new, need, rule = note_near_miss(db, it, now)
                 near["seen"] += 1
