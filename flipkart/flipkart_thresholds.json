@@ -292,11 +292,6 @@
   ],
   "sources": [
     {
-      "name": "⚡ Price Errors & ₹1-₹4 Loot",
-      "uri": "/hyperlocal/pr?sid=73z&marketplace=HYPERLOCAL&sort=price_asc",
-      "is_price_error_scan": true
-    },
-    {
       "name": "Staples › Dal & Pulses",
       "uri": "/grocery/pr?marketplace=HYPERLOCAL&sort=discount&sid=73z&p[]=facets.category[]=73z/bpe&p[]=facets.category[]=73z/bpe/3uv/"
     },
@@ -547,6 +542,11 @@
     {
       "name": "Paan Corner & Refreshers",
       "uri": "/hyperlocal/hloc/4901/pr?sid=hloc%2F0049%2F4901&marketplace=HYPERLOCAL&sort=discount"
+    },
+    {
+      "name": "⚡ Price Errors & ₹1-₹4 Loot",
+      "uri": "/hyperlocal/pr?sid=73z&marketplace=HYPERLOCAL&sort=price_asc",
+      "is_price_error_scan": true
     }
   ],
   "trusted_cap": 70,

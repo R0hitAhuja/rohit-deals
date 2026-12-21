@@ -146,6 +146,8 @@ def _load_thresholds():
 
 (CAT_PCT, DEFAULT_PCT, FLASH_PRICE, TRINKET_MAX_PRICE, TRUSTED_CAP,
  _BRANDS, _CAPS, _TRUSTED, EXCLUDED_KEYWORDS, EXCLUDED_BRANDS, SOURCES, STORE_TABS) = _load_thresholds()
+# Word-boundary patterns (allowing simple plurals) so "rice" doesn't match "Price" or "fresh" match "Fresheners".
+_CAT_PATTERNS = [(k, v, re.compile(rf"(?<![a-z0-9]){re.escape(k)}(?:e?s)?(?![a-z0-9])")) for k, v in CAT_PCT.items()]
 
 
 class Blocked(Exception):
@@ -701,8 +703,8 @@ def needed_rule(item: dict) -> tuple[float, str]:
     if cat in CAT_PCT:
         need, rule = CAT_PCT[cat], f"cat:{cat}"
     else:
-        for k, v in CAT_PCT.items():
-            if k in cat:
+        for k, v, pat in _CAT_PATTERNS:
+            if pat.search(cat):
                 if need == DEFAULT_PCT or v > need:
                     need, rule = v, f"cat:{k}"
     b = brand_threshold(item)
