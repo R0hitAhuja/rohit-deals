@@ -110,11 +110,11 @@ jobs:
           gh release upload db-backup data/flipkart.db --clobber
 
   # Like Instamart and Amazon Now, each run dispatches the next at :15:30/:45:30 IST.
-  # Stops chaining cleanly overnight (00:30-06:00 IST); cron resumes at 06:15 IST.
-  # Set repo variable FK_CHAIN = off to stop the chain.
+  # Keeps chaining overnight even when `scan` exits green in ~15s (00:30-06:00 IST), because GitHub cron
+  # routinely lags/drops on public repos and missed the 06:15 IST wake-up. Set FK_CHAIN = off to stop it.
   chain:
     needs: scan
-    if: ${{ !cancelled() && needs.scan.outputs.open == 'true' && vars.FK_CHAIN != 'off' && (inputs.only == '' || inputs.only == null) }}
+    if: ${{ !cancelled() && vars.FK_CHAIN != 'off' && (inputs.only == '' || inputs.only == null) }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     permissions:
@@ -127,11 +127,6 @@ jobs:
         run: |
           now=$(date +%s)
           next=$(( ((now - 900) / 1800 + 1) * 1800 + 930 ))
-          next_hm=$((10#$(TZ=Asia/Kolkata date -d @$next +%H%M)))
-          if [ "$next_hm" -ge 30 ] && [ "$next_hm" -lt 600 ]; then
-            echo "Next slot $(TZ=Asia/Kolkata date -d @$next +%H:%M:%S) IST is in closed hours (00:30-06:00 IST): stopping chain; cron resumes at 06:15 IST"
-            exit 0
-          fi
           echo "Waiting $(( next - now ))s, until $(TZ=Asia/Kolkata date -d @$next +%H:%M:%S) IST"
           sleep $(( next - now ))
           others=$(gh run list -w flipkart.yml -L 20 --json databaseId,status \
