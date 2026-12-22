@@ -90,32 +90,37 @@ def section(sec):
     report("  search", d)
 
 
+mask = lambda x: re.sub(r"\d{5,}", lambda m: "<ours>" if m.group(0) == sid else "<num>", x)
+WORDS = re.compile(r'\\?"((?:super|sub|parent|listing|l\d)?_?(?:category|taxonomy)\w*|podId|storeId|store_id|inStock|in_stock|storeType|'
+                   r'fulfil\w*|slaString|productId|product_id|parentProductId)\\?"\s*:\s*\\?("?[^",}\\]{0,60})', re.I)
 try:
-    print("=== start: as the scanner asks (no second store)")
-    section("")
+    print("=== start: search, as the scanner's store")
+    q = f"storeId={sid}&primaryStoreId={sid}&secondaryStoreId="
+    for query in ("sukkhi necklace set", "sukkhi"):
+        d = c.call("POST", f"{im.ORIGIN}/api/instamart/search/v2?offset=0&ageConsent=false&{q}",
+                   {"facets": [], "sortAttribute": "", "query": query, "search_results_offset": "0",
+                    "page_type": "INSTAMART_SEARCH_PAGE", "is_pre_search_tag": False})
+        report(f"  search '{query}'", d)
+        if d is None:
+            break
     print("=== the item's own page")
     page.on("response", on_response)
-    for path in (f"/item/{PID}?share=true", f"/item/{PID}?storeId={sid}"):
-        try:
-            r = page.goto(im.ORIGIN + path, wait_until="domcontentloaded", timeout=30000)
-            page.wait_for_timeout(5000)
-            h = page.content()
-            second.update(x for x in re.findall(r'secondaryStoreId\\?(?:=|"\s*:\s*\\?"?)(\d+)', h) if x != sid)
-            print(path.split("?")[1].split("=")[0], "http", r.status if r else None, "id on page", h.count(PID), "sukkhi",
-                  h.lower().count("sukkhi"), "price 329", "329" in h, "stores on page",
-                  dict(collections.Counter(name(x) for x in re.findall(r'podId\\?"\s*:\s*\\?"?(\d+)', h))))
-        except Exception as e:
-            print("page error", type(e).__name__)
-    for u, d in seen:
-        if PID in json.dumps(d):
-            report("  api " + u[len(im.ORIGIN):][:70], d)
-    page.goto(im.ORIGIN, wait_until="domcontentloaded", timeout=30000)
-    if second:
-        s2 = sorted(second)[0]
-        print(f"=== with the second store ({len(second)} found, {name(s2)})")
-        section(s2)
-    else:
-        print("=== no second store id seen anywhere")
+    r = page.goto(f"{im.ORIGIN}/item/{PID}?share=true", wait_until="domcontentloaded", timeout=30000)
+    page.wait_for_timeout(5000)
+    h = page.content()
+    print("http", r.status, "still on the item address", PID in page.url, "api calls", sorted({u[len(im.ORIGIN):][:60] for u, _ in seen}))
+    lines = [x.strip() for x in page.inner_text("body").splitlines() if x.strip()]
+    at = [i for i, x in enumerate(lines) if "sukkhi" in x.lower()]
+    print("visible text from the product name on:")
+    for x in lines[at[0]:at[0] + 22] if at else []:
+        print("   |", mask(x)[:110])
+    found = collections.Counter()
+    for m in re.finditer("sukkhi", h, re.I):
+        for k, v in WORDS.findall(h[max(0, m.start() - 2500):m.start() + 2500]):
+            found[(k, mask(v))] += 1
+    print("page data near the name:")
+    for (k, v), n in found.most_common(45):
+        print("   ", k, "=", v, f"x{n}")
 finally:
     c.close()
 print("=== end", c.stats)
