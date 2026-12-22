@@ -113,6 +113,8 @@ INFLATED_WORDS_RE = re.compile(
     r"\b(fancy|fake|artificial|imitation|replica|brooch|(?:mehendi|mehndi|henna)\s+stencils?|"
     r"tattoo\s+(?:templates?|stencils?)|dandiya|garba\s+sticks?|plastic\s+storage\s+containers|"
     r"fridge\s+storage\s+boxes)\b", re.I)
+# A product this % off passes every category bar (the highest is 90), so it alerts before its category is known.
+SURE_PCT = float(os.getenv("AZ_SURE_PCT", "90"))
 FLASH_PRICE = float(os.getenv("AZ_FLASH_PRICE", "5"))  # as Zepto: an in-stock product at or under this always alerts
 # Price-history alert (user, 18 Dec 2026: "Yes" to alerting on a fall well below a product's own lowest price):
 # LOW_DROP_PCT below its lowest in-stock price, once LOW_MIN_SCANS earlier scans (48 = a day at every 30 min) saw it.
@@ -230,6 +232,14 @@ def _amount(x) -> float | None:
         return None
 
 
+def in_stock(p: dict) -> bool:
+    """A listed product is in stock unless Amazon gives it another status. The category lists often leave the status
+    out ("availability": null; about a third of products): 22 Dec 2026, the product pages of 80 random such products
+    all said IN_STOCK, while a sold-out one was not listed at all. Reading null as out of stock had hidden ~4,500
+    products (a missed 96% off gift combo on 21 Dec)."""
+    return (p.get("availability") or {}).get("type") in (None, "IN_STOCK")
+
+
 def parse_product(p: dict) -> dict | None:
     asin, title, price = p.get("asin"), (p.get("title") or "").strip(), _amount(p.get("buyingPrice"))
     if not asin or not title or not price:
@@ -240,7 +250,7 @@ def parse_product(p: dict) -> dict | None:
     return {
         "id": asin, "name": title, "brand": brand_of(title), "qty": (p.get("packSize") or "").strip(),
         "price": price, "mrp": mrp, "discount": round((mrp - price) / mrp * 100) if mrp > price else 0,
-        "outOfStock": (p.get("availability") or {}).get("type") != "IN_STOCK",
+        "outOfStock": not in_stock(p),
         "url": f"{ORIGIN}/dp/{asin}",
     }
 
@@ -560,10 +570,11 @@ def is_near_miss(item: dict) -> bool:
 
 
 def note_near_miss(db: sqlite3.Connection, item: dict, now: float) -> bool:
-    """Record a near miss once per product and price (later scans only bump last_ts/seen). True when new."""
+    """Record a near miss once per product and price (later scans bump last_ts/seen and take the current bar, so a
+    changed bar shows in the report). True when new."""
     need, rule, where = bar_source(item)
-    cur = db.execute("UPDATE near_miss SET last_ts=?, seen=seen+1 WHERE id=? AND price=?",
-                     (now, item["id"], item["price"]))
+    cur = db.execute("UPDATE near_miss SET last_ts=?, seen=seen+1, need=?, rule=?, bar_cat=? WHERE id=? AND price=?",
+                     (now, need, rule, where, item["id"], item["price"]))
     if cur.rowcount:
         return False
     db.execute("INSERT INTO near_miss (id, price, mrp, pct, need, rule, bar_cat, cat, sub, name, brand, url, first_ts, "
@@ -754,7 +765,7 @@ def crawl(store: AmazonNow, seeds: list[str], expand: bool = True, workers: int 
                 # one line per category, as Instamart and Zepto log each subcategory
                 slog.info("az_category", n=st["categories"], cat=root or "?", sub=title if title != root else "",
                           node=node, items=len(items),
-                          in_stock=sum((p.get("availability") or {}).get("type") == "IN_STOCK" for p in items),
+                          in_stock=sum(in_stock(p) for p in items),
                           new=len(prods) - before, total=len(prods))
                 if on_category and items:
                     on_category({p["asin"] for p in items}, prods, label, places)
@@ -837,13 +848,16 @@ def run_once(db: sqlite3.Connection, store: AmazonNow | None = None, send=send_t
         is the lowest of the categories it is in, so it can only fall as more of them are read: one that passes with
         the categories read so far passes at the end too, and is sent now. One that doesn't is checked again each
         time it turns up in another category. Until one of its categories gives a bar (one seen only in a
-        collection so far would get the default), it waits for the end-of-scan check."""
+        collection so far would get the default), it waits for the end-of-scan check, unless it is SURE_PCT off
+        (brand and keyword bars still apply)."""
         now = time.time()
         for asin in asins:
-            if asin in sent_now or not _category_bars(places.get(asin)):
+            if asin in sent_now:
                 continue
             item = parse_product(prods[asin])
             if not item or item["outOfStock"]:
+                continue
+            if not _category_bars(places.get(asin)) and item["discount"] < SURE_PCT:
                 continue
             item["cat"], item["sub"] = label[asin][0], label[asin][1]
             item["places"] = places.get(asin, set())

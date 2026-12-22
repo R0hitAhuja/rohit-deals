@@ -193,6 +193,43 @@ a.slog.info = orig
 check("new price recorded again", db5.execute("select count(*) from near_miss where id='N1'").fetchone()[0], 2)
 check("near misses never alert", db5.execute("select count(alerted_price) from items").fetchone()[0], 0)
 
+print("\n== stock status")
+def PS(asin, title, price, mrp, availability):
+    return {**P(asin, title, price, mrp), "availability": availability}
+stock = lambda av: not a.parse_product(PS("X", "Thing", 10, 100, av))["outOfStock"]
+check("IN_STOCK", stock({"type": "IN_STOCK"}), True)
+check("no status (null) is in stock", stock(None), True)
+check("empty status is in stock", stock({}), True)
+check("OUT_OF_STOCK", stock({"type": "OUT_OF_STOCK"}), False)
+check("any other status is out of stock", stock({"type": "UNAVAILABLE"}), False)
+# 21 Dec 2026's missed deal: no status, in a list without a category title. Sent as soon as it is read.
+scats = {"1": ("", "", False, [PS("G1", "Secret Santa Gift Combo", 29, 699, None),       # 96%: sent at once
+                               PS("G2", "Plain Gift Combo", 20, 100, None),               # 80%: sent at the end
+                               PS("G3", "Sold Gift Combo", 29, 699, {"type": "OUT_OF_STOCK"}),
+                               PS("G4", "Desidiya String Lights", 8, 100, None)]),        # 92%, needs 96
+         "2": ("Dairy, Bread & Eggs", "Dairy, Bread & Eggs", False, [P("G5", "Amul Butter", 90, 100)])}
+db6 = fresh_db(); db6.execute("INSERT INTO meta VALUES ('seeded','1')"); db6.execute("INSERT INTO meta VALUES ('dry_run_marks_cleared','0')")
+logged = []
+a.slog.info = lambda ev, **k: (logged.append((ev, k)), orig(ev, **k))[1]
+a.crawl = lambda *x, **k: orig_crawl(*x, **{**k, "workers": 1})
+st, sent = run(db6, FakeStore(scats, ["1", "2"]))
+a.slog.info, a.crawl = orig, orig_crawl
+order = [k["node"] if e == "az_category" else k["title"] for e, k in logged if e in ("az_category", "az_deal")]
+check("sure deal sent before the next category, the other at the end", order,
+      ["1", "Secret Santa Gift Combo", "2", "Plain Gift Combo"])
+check("category log counts products without a status", [k["in_stock"] for e, k in logged if e == "az_category"], [3, 1])
+check("not sent again", len(run(db6, FakeStore(scats, ["1", "2"]))[1]), 0)
+
+print("\n== chocolate bar 60")
+CH = {("Chocolates & Ice-cream", "Ice Creams")}
+check("60 alerts", B("Tasty Ice Cream", 60, CH), True)
+check("59 does not, but is a near miss", (B("Tasty Ice Cream", 59, CH), a.is_near_miss(NI("Tasty Ice Cream", 59, CH))), (False, True))
+check("45 is the lowest near miss", [a.is_near_miss(NI("Tasty Ice Cream", x, CH)) for x in (45, 44)], [True, False])
+db7 = fresh_db(); near = NI("Tasty Ice Cream", 47, CH)
+a.note_near_miss(db7, near, 1.0); db7.execute("UPDATE near_miss SET need=50")   # saved under the old bar
+check("a saved near miss takes the new bar", (a.note_near_miss(db7, near, 2.0),
+      db7.execute("select need, seen from near_miss").fetchone()), (False, (60.0, 2)))
+
 print("\n== cookies")
 s = a.AmazonNow(cookie='session-id=1; x-acbin="ab@c"; at-acbin=Atza|x=y')
 check("cookie parsing keeps quotes and '=' in values", s.jar, {"session-id": "1", "x-acbin": '"ab@c"', "at-acbin": "Atza|x=y"})
