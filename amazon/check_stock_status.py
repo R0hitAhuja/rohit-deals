@@ -1,31 +1,27 @@
-"""Read-only: compares the fields of products with and without a stock status. Sends no alerts, touches no database.
-Prints only counts, field names and true/false values (logs are public)."""
-import collections
+"""Read-only: prints one product with a stock status and one without, as Amazon returns them. Sends no alerts, touches
+no database. Logs are public: only the fields in SHOW are printed in full, the rest as <type>."""
+import json
 
 import amazon
 
+SHOW = {"asin", "title", "packSize", "availability", "buyingPrice", "listPrice", "savings", "canAddToCart",
+        "expiryDate", "deliveryInfo", "crazyDeal", "dealBadge"}
+WANT = {"B07BG5GZP2": "Fresh Potato", "B0BP21BPYM": "Fresh Strawberry"}
 store = amazon.AmazonNow()
 store.find_store()
-n, filled, cart, seen = collections.Counter(), {}, {}, set()
-for node in amazon.SEED_NODES[:45]:  # first page of each, about 25 s
-    d = store.get_json("/tez/browse/category", {"nodeId": node, "brandId": store.brand_id, "offset": 0})
-    for p in amazon._products(d):
-        if p.get("asin") in seen:
-            continue
-        seen.add(p.get("asin"))
-        t = str((p.get("availability") or {}).get("type"))
-        n[t] += 1
-        filled.setdefault(t, collections.Counter()).update(k for k, v in p.items() if v not in (None, "", [], {}))
-        c = p.get("canAddToCart")
-        if isinstance(c, dict):
-            c = ",".join(f"{k}={v if isinstance(v, bool) else type(v).__name__}" for k, v in sorted(c.items()))
-        elif not isinstance(c, (bool, type(None))):
-            c = type(c).__name__
-        cart.setdefault(t, collections.Counter())[str(c)] += 1
+found = {}
+for node in ("204869793031", "204869810031"):
+    for off in range(6):
+        d = store.get_json("/tez/browse/category", {"nodeId": node, "brandId": store.brand_id, "offset": off})
+        page = amazon._products(d)
+        found.update({p["asin"]: p for p in page if p.get("asin") in WANT})
+        if not page or len(found) == len(WANT):
+            break
 store.close()
-for t in n:
-    print(f"\n{t}: {n[t]} products | canAddToCart: {dict(cart[t])}")
-fields = sorted({k for c in filled.values() for k in c})
-print("\nshare of products with the field filled:")
-for k in fields:
-    print(f"  {k}: " + " | ".join(f"{t} {filled[t][k] / n[t]:.0%}" for t in n))
+for asin, name in WANT.items():
+    p = found.get(asin)
+    print(f"\n=== {name}: {'not listed' if p is None else ''}")
+    if p:
+        print(json.dumps({k: v if k in SHOW or v is None else f"<{type(v).__name__}, {'filled' if v else 'empty'}>"
+                          for k, v in sorted(p.items())}, ensure_ascii=False, indent=1))
+print("=== end")
