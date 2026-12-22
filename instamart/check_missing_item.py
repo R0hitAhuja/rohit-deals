@@ -90,37 +90,34 @@ def section(sec):
     report("  search", d)
 
 
-mask = lambda x: re.sub(r"\d{5,}", lambda m: "<ours>" if m.group(0) == sid else "<num>", x)
-WORDS = re.compile(r'\\?"((?:super|sub|parent|listing|l\d)?_?(?:category|taxonomy)\w*|podId|storeId|store_id|inStock|in_stock|storeType|'
-                   r'fulfil\w*|slaString|productId|product_id|parentProductId)\\?"\s*:\s*\\?("?[^",}\\]{0,60})', re.I)
+page.on("response", on_response)
+
+
+def open_page(path, wait=4500):
+    seen.clear()
+    r = page.goto(im.ORIGIN + path, wait_until="domcontentloaded", timeout=30000)
+    page.wait_for_timeout(wait)
+    return r.status if r else None, [x.strip() for x in page.inner_text("body").splitlines() if x.strip()]
+
+
 try:
-    print("=== start: search, as the scanner's store")
-    q = f"storeId={sid}&primaryStoreId={sid}&secondaryStoreId="
-    for query in ("sukkhi necklace set", "sukkhi"):
-        d = c.call("POST", f"{im.ORIGIN}/api/instamart/search/v2?offset=0&ageConsent=false&{q}",
-                   {"facets": [], "sortAttribute": "", "query": query, "search_results_offset": "0",
-                    "page_type": "INSTAMART_SEARCH_PAGE", "is_pre_search_tag": False})
-        report(f"  search '{query}'", d)
-        if d is None:
-            break
-    print("=== the item's own page")
-    page.on("response", on_response)
-    r = page.goto(f"{im.ORIGIN}/item/{PID}?share=true", wait_until="domcontentloaded", timeout=30000)
-    page.wait_for_timeout(5000)
-    h = page.content()
-    print("http", r.status, "still on the item address", PID in page.url, "api calls", sorted({u[len(im.ORIGIN):][:60] for u, _ in seen}))
-    lines = [x.strip() for x in page.inner_text("body").splitlines() if x.strip()]
-    at = [i for i, x in enumerate(lines) if "sukkhi" in x.lower()]
-    print("visible text from the product name on:")
-    for x in lines[at[0]:at[0] + 22] if at else []:
-        print("   |", mask(x)[:110])
-    found = collections.Counter()
-    for m in re.finditer("sukkhi", h, re.I):
-        for k, v in WORDS.findall(h[max(0, m.start() - 2500):m.start() + 2500]):
-            found[(k, mask(v))] += 1
-    print("page data near the name:")
-    for (k, v), n in found.most_common(45):
-        print("   ", k, "=", v, f"x{n}")
+    print("=== start: delivery time and buttons on item pages")
+    for label, pid in (("MISSING Sukkhi set", PID), ("listed You Bella choker", "K7H9YUGCUI"),
+                       ("listed Palmonas snake chain", "ML8HTNOR4Y"), ("listed Sukkhi bangles", "259JEBKWD8"),
+                       ("listed Minutiae heart", "DTW4U7S28X")):
+        st, lines = open_page(f"/item/{pid}?share=true", 3500)
+        mins = [x for x in lines if re.fullmatch(r"\d+ ?MINS?", x, re.I)][:1]
+        print(f"  {label}: http {st}, {mins}, off {[x for x in lines if re.fullmatch(r'[0-9]+% OFF', x)][:1]}, "
+              f"ADD {'ADD' in [x.upper() for x in lines]}, sold out {any('sold out' in x.lower() or 'out of stock' in x.lower() for x in lines)}")
+    print("=== Instamart's own search page")
+    for path in ("/search?query=sukkhi%20necklace%20set", "/search?custom_back=true&query=sukkhi"):
+        st, lines = open_page(path, 7000)
+        hits = [x for x in lines if "sukkhi" in x.lower()]
+        print(f"  http {st}, {len(hits)} lines naming Sukkhi: {hits[:6]}")
+        print("  api:", sorted({u[len(im.ORIGIN):][:50] for u, _ in seen}))
+        for u, d in seen:
+            if "search" in u:
+                report("   reply", d)
 finally:
     c.close()
-print("=== end", c.stats)
+print("=== end")
