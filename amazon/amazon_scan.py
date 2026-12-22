@@ -18,6 +18,7 @@ telegram_keys.load_dotenv()
 
 import amazon  # noqa: E402
 
+RUN_S = float(os.getenv("AZ_RUN_S", "1620"))  # quick checks end this long after the start (the job's limit is 30 min)
 STALL_S = float(os.getenv("AZ_STALL_S", "600"))
 
 
@@ -32,7 +33,23 @@ def _watchdog() -> None:
             os._exit(3)
 
 
+def quick_until(start: float) -> float:
+    """When the quick checks must be over: 2.5 min before the next half hour (the next full scan), RUN_S at most."""
+    now = time.time()
+    return min((now // 1800 + 1) * 1800 - 150, start + RUN_S)
+
+
+def _hard_stop(at: float) -> None:
+    """The database must still be saved after the quick checks (or their alerts repeat): whatever hangs, end the
+    script in time. Every alert is already committed, so this loses nothing."""
+    time.sleep(max(0.0, at - time.time()))
+    amazon.slog.warn("az_quick_cut", why="quick checks ran over their time")
+    sys.stdout.flush()
+    os._exit(0)
+
+
 def main() -> None:
+    start = time.time()
     only = sys.argv[1:] or shlex.split(os.getenv("ONLY", "")) or None
     if not amazon.COOKIE:
         amazon.slog.error("az_no_cookie", why="set AZ_COOKIE: Amazon Now shows nothing without a session")
@@ -46,6 +63,14 @@ def main() -> None:
     db = amazon.db_open(os.getenv("AZ_DB_PATH", amazon.DB_PATH))
     try:
         stats = amazon.run_once(db, store=store, only=only)
+        if not only and stats.get("items") and not stats.get("blocked") and amazon.seeded(db):
+            until = quick_until(start)
+            if until > time.time():
+                threading.Thread(target=_hard_stop, args=(until + 45,), daemon=True).start()
+                try:
+                    amazon.quick_checks(db, store, until)
+                except Exception as e:  # the full scan's results must still be saved
+                    amazon.slog.error("az_quick_failed", error=f"{type(e).__name__}: {str(e)[:120]}")
     finally:
         store.close()
         db.close()

@@ -23,7 +23,7 @@ class FakeStore:
         self.renewed, self.home_nodes, self.brand_id, self.gap = set(), set(), "X", 0
     def find_store(self): return "X"
     def storefront_nodes(self): return set()
-    def read_category(self, node):
+    def read_category(self, node, stop_on_throttle=False):
         time.sleep(0.01 * self.order.index(node))  # read in `order`
         root, title, leaf, prods = self.cats[node]
         self.requests += 1
@@ -219,6 +219,42 @@ check("sure deal sent before the next category, the other at the end", order,
       ["1", "Secret Santa Gift Combo", "2", "Plain Gift Combo"])
 check("category log counts products without a status", [k["in_stock"] for e, k in logged if e == "az_category"], [3, 1])
 check("not sent again", len(run(db6, FakeStore(scats, ["1", "2"]))[1]), 0)
+
+print("\n== quick checks")
+def L(root, title, prods): return (root, title, False, prods)
+qcats = {"1": L("", "", [P("Q1", "Plain Mug", 50, 100), P("Q9", "Plain Cup", 60, 100)]),
+         "2": L("Deal Zone", "Deal Zone", [P("Q2", "Phone Cable", 40, 100)]),
+         "3": L("", "", [P("Q1", "Plain Mug", 50, 100)]),                                   # all in "1": not read
+         "4": L("Electronics Store", "Electronics Store", [P("Q2", "Phone Cable", 40, 100)]),
+         "5": L("Dairy, Bread & Eggs", "Dairy, Bread & Eggs", [P("Q3", "Amul Butter", 90, 100)])}
+db8 = fresh_db(); db8.execute("INSERT INTO meta VALUES ('seeded','1')"); db8.execute("INSERT INTO meta VALUES ('dry_run_marks_cleared','0')")
+qs = FakeStore(qcats, ["1", "2", "3", "4", "5"])
+_, sent = run(db8, qs)
+check("nothing to send in the full scan", len(sent), 0)
+check("quick lists: unnamed and Deal Zone, no repeats, no real category", sorted(qs.quick), ["1", "2"])
+scans_before = db8.execute("select sum(scans) from items").fetchone()[0]
+qcats["1"][3].extend([P("Q4", "Secret Santa Gift Combo", 29, 699), P("Q5", "New Plain Combo", 20, 100)])  # 96%, 80%
+qcats["1"][3][1] = P("Q9", "Plain Cup", 25, 100)        # known product, now 75% (default bar 70)
+qcats["2"][3][0] = P("Q2", "Phone Cable", 20, 100)      # 80%, but the full scan saw it in Electronics (90)
+def quick(until_s=1.0, gap=0.2, **k):
+    out = []
+    return a.quick_checks(db8, qs, time.time() + until_s, send=lambda t: (out.append(t), True)[1], gap_s=gap, **k), out
+t0 = time.time(); st, out = quick()
+check("sends the new 96% and the known 75%, each once", sorted(t.splitlines()[2] for t in out),
+      ["75% Off: Plain Cup", "96% Off: Secret Santa Gift Combo"])
+check("several rounds, over in time", (st["rounds"] >= 2, time.time() - t0 < 1.1), (True, True))
+check("scan counts untouched", db8.execute("select sum(scans) from items").fetchone()[0], scans_before)
+check("a later quick check does not repeat them", len(quick()[1]), 0)
+_, sent = run(db8, qs)
+check("the next full scan sends only the one it held back", [t.splitlines()[2] for _, t in sent], ["80% Off: New Plain Combo"])
+check("no time left: no round", quick(until_s=0.1)[0]["rounds"], 0)
+check("gap 0 turns them off", quick(gap=0)[0]["rounds"], 0)
+def throttled_read(node, stop_on_throttle=False):
+    qs.throttled += 1
+    raise a.Blocked("throttled")
+qs.read_category = throttled_read
+st = quick()[0]
+check("stops at the first throttle", (st["rounds"], st["stopped"]), (1, "throttled"))
 
 print("\n== chocolate bar 60")
 CH = {("Chocolates & Ice-cream", "Ice Creams")}

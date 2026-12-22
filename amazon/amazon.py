@@ -48,6 +48,10 @@ WORKERS = int(os.getenv("AZ_WORKERS", "4"))  # requests in flight at once
 PAGE_CAP = int(os.getenv("AZ_PAGE_CAP", "30"))  # never read more pages than this from one category
 BACKOFF_S = (5, 20, 60, 120)  # a throttle pauses every worker this long (longer each time in a row)
 MAX_THROTTLE_STREAK = 8  # this many throttles in a row ends the pass
+# Quick checks (user, 22 Dec 2026: a 96% off combo came and went between two scans): between full scans, the deal
+# lists only (quick_nodes, ~130 requests) are read again every QUICK_GAP_S. 0 turns them off.
+QUICK_GAP_S = float(os.getenv("AZ_QUICK_GAP_S", "210"))
+QUICK_LISTS = {"deal zone", "gift corner", "party hub"}  # besides the lists Amazon gives no category title
 DB_PATH = str(BASE / "data" / "amazon.db")
 COOKIE_FILE = Path(os.getenv("AZ_COOKIE_FILE") or Path.home() / ".amazon" / "cookie.txt")  # amazon_login.py writes it
 COOKIE = os.getenv("AZ_COOKIE", "").strip() or (
@@ -393,11 +397,14 @@ class AmazonNow:
             off = m["nextOffset"]
         return found
 
-    def read_category(self, node: str) -> tuple[list[dict], list[dict], bool]:
+    def read_category(self, node: str, stop_on_throttle: bool = False) -> tuple[list[dict], list[dict], bool]:
         """Every product of one category, page by page to its first empty page; also its category tree (asked on
-        the first page). Returns (products, tree, capped)."""
+        the first page). Returns (products, tree, capped). stop_on_throttle: give up once anything was throttled."""
         prods, tree, seen = [], [], set()
+        throttled = self.throttled
         for off in range(PAGE_CAP):
+            if stop_on_throttle and self.throttled > throttled:
+                raise Blocked("throttled")
             params = {"nodeId": node, "brandId": self.brand_id, "offset": off}
             if off == 0:
                 params.update(subCatTree="true", percolateCatTree="true")
@@ -711,6 +718,7 @@ def crawl(store: AmazonNow, seeds: list[str], expand: bool = True, workers: int 
     label: dict[str, tuple[str, str, int]] = {}  # asin -> (cat, sub, rank: see below)
     places: dict[str, set] = {}  # asin -> every (top-level title, category title) it was listed in
     st = {"categories": 0, "categories_empty": 0, "categories_capped": 0, "categories_failed": 0}
+    listed: dict[str, set] = {}  # node -> its asins
     queued = set(seeds)
 
     def learn(n: dict, root: str) -> None:
@@ -742,6 +750,7 @@ def crawl(store: AmazonNow, seeds: list[str], expand: bool = True, workers: int 
                     st["categories_failed"] += 1
                     slog.warn("az_category_failed", node=node, error=f"{type(e).__name__}: {str(e)[:120]}")
                     continue
+                listed[node] = {p["asin"] for p in items}
                 st["categories"] += 1
                 st["categories_empty"] += not items
                 if st["categories"] % 50 == 0:
@@ -778,7 +787,101 @@ def crawl(store: AmazonNow, seeds: list[str], expand: bool = True, workers: int 
                 for f in list(pending):
                     f.cancel()
     st["blocked"] = str(blocked) if blocked else None
+    store.quick = quick_nodes(listed, info)
     return prods, label, places, st
+
+
+def quick_nodes(listed: dict[str, set], info: dict) -> list[str]:
+    """The lists the quick checks read: those without a category title, and QUICK_LISTS' own pages. Smallest first, a
+    list whose products are all in the others is dropped (Amazon repeats some lists under two ids)."""
+    nodes = []
+    for n, asins in listed.items():
+        root, title, _ = info.get(n, ("", "", False))
+        if asins and (not root or (_norm(root) in QUICK_LISTS and title == root)):
+            nodes.append(n)
+    count = collections.Counter(a for n in nodes for a in listed[n])
+    for n in sorted(nodes, key=lambda n: (len(listed[n]), n)):
+        if all(count[a] > 1 for a in listed[n]):
+            nodes.remove(n)
+            count.subtract(listed[n])
+    return nodes
+
+
+def send_deal(db: sqlite3.Connection, item: dict, now: float, send, stats: dict, sent_now: set) -> None:
+    """Send `item` if it is a deal: its history line is from before this scan's price joins it."""
+    why = item["why"] = should_alert(db, item)
+    if not why:
+        return
+    history = history_line(db, item["id"], now, item["price"])
+    record(db, item, now)  # the row must exist for mark_alerted
+    stats["deals"] += 1
+    stats["price_lows"] += why == "low"
+    slog.info("az_deal", why=why, pct=item["discount"], need=needed_pct(item), price=item["price"],
+              mrp=item["mrp"], low=item["low"], below_low_pct=low_drop_pct(item) or None, cat=item["cat"],
+              sub=item["sub"], brand=item["brand"], title=item["name"][:80], url=item["url"])
+    if send(message(item, history)):
+        # 19 Dec 2026 audit: a dry run marked its 142 listed deals as sent, so 30 real ones were never sent once
+        # alerts were on. Only a real send marks a product now; a dry run just lists.
+        if MODE == "send":
+            mark_alerted(db, item, now)
+        sent_now.add(item["id"])
+        stats["sent"] += 1
+    else:
+        stats["errors"] += 1
+    db.commit()
+
+
+def quick_checks(db: sqlite3.Connection, store: AmazonNow, until: float, send=send_telegram,
+                 gap_s: float = QUICK_GAP_S) -> dict:
+    """After a full scan: read the deal lists again, at once and then every `gap_s` seconds and send new deals, starting no round that
+    could still be running at `until`. A product takes the categories the full scan found for it. One the full scan
+    never saw has no known category, so it needs SURE_PCT; the next full scan decides on the rest. Stops at the first
+    throttle or bot check: the next full scan matters more. Prices do not join the history (that is per full scan)."""
+    stats = {"rounds": 0, "deals": 0, "price_lows": 0, "sent": 0, "errors": 0}
+    nodes, label, places = store.quick, store.label, store.places
+    sent_now = set(store.sent_now)
+    throttled, asked, took = store.throttled, store.requests, 0.0
+    next_at = time.time() if nodes and gap_s > 0 else until  # the first round at once: these lists were read first
+    with ThreadPoolExecutor(WORKERS) as ex:
+        # 1.5x the last round, or 120 s before the first
+        while next_at + max(took * 1.5, 0 if stats["rounds"] else min(120, gap_s)) < until:
+            time.sleep(max(0.0, next_at - time.time()))
+            t = time.time()
+            futures = [ex.submit(store.read_category, n, True) for n in nodes]
+            seen: set[str] = set()
+            for f in futures:
+                try:
+                    prods, _, _ = f.result()
+                except Blocked as e:
+                    stats["stopped"] = str(e)[:80]
+                    continue
+                except Exception as e:
+                    slog.warn("az_quick_list_failed", error=f"{type(e).__name__}: {str(e)[:120]}")
+                    continue
+                LAST_PROGRESS[0] = now = time.time()
+                for p in prods:
+                    asin = p["asin"]
+                    if asin in seen or asin in sent_now:
+                        continue
+                    seen.add(asin)
+                    item = parse_product(p)
+                    if not item or item["outOfStock"] or (asin not in places and item["discount"] < SURE_PCT):
+                        continue
+                    item["cat"], item["sub"] = label[asin][:2] if asin in label else ("Other", "")
+                    item["places"] = places.get(asin, set())
+                    load_history(db, item)
+                    send_deal(db, item, now, send, stats, sent_now)
+            stats["rounds"] += 1
+            took = time.time() - t
+            slog.info("az_quick_round", n=stats["rounds"], lists=len(nodes), products=len(seen),
+                      sent=stats["sent"], elapsed_s=round(took))
+            if stats.get("stopped") or store.throttled > throttled:
+                stats.setdefault("stopped", "throttled")
+                break
+            next_at = max(t + gap_s, time.time())
+    stats["requests"] = store.requests - asked
+    slog.info("az_quick_done", lists=len(nodes), **stats)
+    return stats
 
 
 def run_once(db: sqlite3.Connection, store: AmazonNow | None = None, send=send_telegram,
@@ -821,27 +924,7 @@ def run_once(db: sqlite3.Connection, store: AmazonNow | None = None, send=send_t
     sent_now: set[str] = set()  # alerted during the crawl
 
     def alert(item: dict, now: float) -> None:
-        """Send `item` if it is a deal: its history line is from before this scan's price joins it."""
-        why = item["why"] = should_alert(db, item)
-        if not why:
-            return
-        history = history_line(db, item["id"], now, item["price"])
-        record(db, item, now)  # the row must exist for mark_alerted
-        stats["deals"] += 1
-        stats["price_lows"] += why == "low"
-        slog.info("az_deal", why=why, pct=item["discount"], need=needed_pct(item), price=item["price"],
-                  mrp=item["mrp"], low=item["low"], below_low_pct=low_drop_pct(item) or None, cat=item["cat"],
-                  sub=item["sub"], brand=item["brand"], title=item["name"][:80], url=item["url"])
-        if send(message(item, history)):
-            # 19 Dec 2026 audit: a dry run marked its 142 listed deals as sent, so 30 real ones were never sent once
-            # alerts were on. Only a real send marks a product now; a dry run just lists.
-            if MODE == "send":
-                mark_alerted(db, item, now)
-            sent_now.add(item["id"])
-            stats["sent"] += 1
-        else:
-            stats["errors"] += 1
-        db.commit()
+        send_deal(db, item, now, send, stats, sent_now)
 
     def on_category(asins, prods, label, places) -> None:
         """User, 18 Dec 2026: "Why does Amazon now scanner doesn't send alert as soon as it's found!". A product's bar
@@ -867,6 +950,7 @@ def run_once(db: sqlite3.Connection, store: AmazonNow | None = None, send=send_t
     near, near_cats = {"seen": 0, "new": 0}, collections.Counter()
     raw, label, places, cst = crawl(store, seeds, expand=not only, on_category=None if silent else on_category)
     stats.update({k: v for k, v in cst.items() if k != "blocked"})
+    store.label, store.places, store.sent_now = label, places, sent_now  # for quick_checks
     now = time.time()
     for asin, p in raw.items():
         item = parse_product(p)

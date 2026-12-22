@@ -8,6 +8,8 @@
 #              (az_deal lines) and nothing goes to Telegram. AZ_ALERT_PCT (default 70), AZ_INFLATED_PCT (default 85),
 #              AZ_RPS (requests a second, default 2). AZ_LOW_DROP_PCT (default 40) / AZ_LOW_MIN_SCANS (default 48, a day):
 #              also alert a product this % below its own lowest in-stock price, once that many scans saw it.
+#              AZ_QUICK_GAP_S (default 210): after the full scan, read the deal lists again this often until the next
+#              one is due; 0 = off.
 #              AZ_CHAIN = off stops each run from starting the next (see the chain job).
 name: Amazon Now scan
 
@@ -28,7 +30,7 @@ concurrency:
 jobs:
   scan:
     runs-on: ubuntu-latest
-    timeout-minutes: 28   # a full pass is ~12 min at 2 requests a second; ends before the next half hour
+    timeout-minutes: 30   # a full pass is ~12 min at 2 requests a second, then quick checks until ~:27/:57
     permissions:
       contents: write      # keeps the database as a release file
     env:
@@ -40,6 +42,7 @@ jobs:
       AZ_RPS: ${{ vars.AZ_RPS || '2' }}
       AZ_LOW_DROP_PCT: ${{ vars.AZ_LOW_DROP_PCT || '40' }}
       AZ_LOW_MIN_SCANS: ${{ vars.AZ_LOW_MIN_SCANS || '48' }}
+      AZ_QUICK_GAP_S: ${{ vars.AZ_QUICK_GAP_S || '210' }}
       AZ_COOKIE: ${{ secrets.AZ_COOKIE }}
       IN_TELEGRAM_BOT_TOKEN: ${{ secrets.IN_TELEGRAM_BOT_TOKEN }}
       IN_TELEGRAM_CHAT_ID: ${{ secrets.IN_TELEGRAM_CHAT_ID }}
