@@ -53,7 +53,7 @@ class Plan(unittest.TestCase):
 
     def test_names_match_despite_punctuation(self):
         fresh = {p["cat"]: p for p in rules.worker_plan("fresh")}
-        self.assertEqual(rules.sub_threshold(fresh["Fresh Vegetables"], "leafy  and seasonings!"), 60)
+        self.assertEqual(rules.sub_threshold(fresh["Fresh Vegetables"], "leafy  and seasonings!"), 70)
 
 
 class Scanning(unittest.TestCase):

@@ -1,8 +1,8 @@
 {
- "_note": "Alert when a product's discount is at least its category's %. Brands listed in thresholds.json 'brands' (Instamart's inflated-MRP brands) need their own higher % here too. Set 17 Dec by the user: Fruits & Veg 80, staples 70, packaged & personal 70, electronics/toys/baby/sexual wellness/stationery 90.",
+ "_note": "Alert when a product's discount is at least its category's %. Brands listed in thresholds.json 'brands' (Instamart's inflated-MRP brands) need their own higher % here too. Set 17 Dec by the user: Fruits & Veg 80 (70 since 23 Dec, on all five scanners), staples 70, packaged & personal 70, electronics/toys/baby/sexual wellness/stationery 90.",
  "default": 70,
  "categories": {
-  "Fruits Vegetables": 80,
+  "Fruits Vegetables": 70,
   "Atta Rice Oil Dals": 70,
   "Masala Dry Fruits More": 70,
   "Dairy Bread Eggs": 70,
