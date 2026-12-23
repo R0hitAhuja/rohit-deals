@@ -256,6 +256,42 @@ qs.read_category = throttled_read
 st = quick()[0]
 check("stops at the first throttle", (st["rounds"], st["stopped"]), (1, "throttled"))
 
+print("\n== Amazon down for a while")
+class DownStore(FakeStore):
+    """Returns empty lists and no trees until `back` reads were made, as on 23 Dec 2026."""
+    def __init__(self, cats, order, back):
+        super().__init__(cats, order); self.back, self.reads = back, 0
+    def read_category(self, node, stop_on_throttle=False):
+        self.reads += 1
+        if self.reads <= self.back:
+            self.throttled += 1
+            return [], [], False
+        return super().read_category(node)
+dcats = {str(i): L("Dairy, Bread & Eggs", f"Dairy {i}", [P(f"Z{i}", f"Plain Item {i}", 40 if i == 7 else 90, 100)]) for i in range(1, 11)}
+def down(back, **k):
+    db = fresh_db(); db.execute("INSERT INTO meta VALUES ('seeded','1')"); db.execute("INSERT INTO meta VALUES ('dry_run_marks_cleared','0')")
+    db.execute("INSERT INTO items (id,name,price,mrp,pct,in_stock,last_seen) VALUES ('OLD','Old',1,1,0,1,1)")
+    a.MODE = "send"; a.SEED_NODES = list(dcats); sent = []
+    st = a.run_once(db, store=DownStore(dcats, list(dcats), back), send=lambda t: (sent.append(t), True)[1], **k)
+    return st, sent, db.execute("select in_stock from items where id='OLD'").fetchone()[0]
+keep = a.EMPTY_MAX, a.EMPTY_WAITS_S
+a.EMPTY_MAX, a.EMPTY_WAITS_S = 3, (0.05,) * 7
+st, sent, old = down(0)
+check("normal scan: nothing re-read", (st["items"], st["categories_reread"], st["categories"]), (10, 0, 10))
+st, sent, old = down(10)
+check("all empty, then back: every product read, deal sent once", (st["items"], len(sent), st["categories_empty"]), (10, 1, 0))
+check("each list counted once", st["categories"], 10)
+check("unlisted products cleared after a complete scan", old, 0)
+st, sent, old = down(24)      # still down for two tries
+check("keeps trying until Amazon is back", (st["items"], len(sent)), (10, 1))
+st, sent, old = down(3)
+check("few empty lists: left alone", (st["categories_empty"], st["categories_reread"]), (3, 0))
+st, sent, old = down(9999)
+check("never back: no products", st["items"], 0)
+st, sent, old = down(9, until=time.time() + 0.01)
+check("no time left: marked incomplete, nothing cleared", (st.get("incomplete"), old), (True, 1))
+a.EMPTY_MAX, a.EMPTY_WAITS_S = keep
+
 print("\n== chocolate bar 60")
 CH = {("Chocolates & Ice-cream", "Ice Creams")}
 check("60 alerts", B("Tasty Ice Cream", 60, CH), True)

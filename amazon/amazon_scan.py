@@ -62,7 +62,7 @@ def main() -> None:
     store = amazon.AmazonNow()
     db = amazon.db_open(os.getenv("AZ_DB_PATH", amazon.DB_PATH))
     try:
-        stats = amazon.run_once(db, store=store, only=only)
+        stats = amazon.run_once(db, store=store, only=only, until=quick_until(start) - 30)
         if not only and stats.get("items") and not stats.get("blocked") and amazon.seeded(db):
             until = quick_until(start)
             if until > time.time():

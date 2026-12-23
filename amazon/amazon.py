@@ -47,6 +47,8 @@ RPS = float(os.getenv("AZ_RPS", "2"))  # requests a second, spread evenly
 WORKERS = int(os.getenv("AZ_WORKERS", "4"))  # requests in flight at once
 PAGE_CAP = int(os.getenv("AZ_PAGE_CAP", "30"))  # never read more pages than this from one category
 BACKOFF_S = (5, 20, 60, 120)  # a throttle pauses every worker this long (longer each time in a row)
+EMPTY_MAX = int(os.getenv("AZ_EMPTY_MAX", "45"))  # more empty lists than this (usual: ~23) = Amazon had a bad spell
+EMPTY_WAITS_S = (60, 60, 90, 90, 120, 120, 120)  # wait before each try to read them again
 MAX_THROTTLE_STREAK = 8  # this many throttles in a row ends the pass
 # Quick checks (user, 22 Dec 2026: a 96% off combo came and went between two scans): between full scans, the deal
 # lists only (quick_nodes, ~130 requests) are read again every QUICK_GAP_S. 0 turns them off.
@@ -707,7 +709,8 @@ def send_telegram(text: str) -> bool:
 LAST_PROGRESS = [time.time()]
 
 
-def crawl(store: AmazonNow, seeds: list[str], expand: bool = True, workers: int = WORKERS, on_category=None):
+def crawl(store: AmazonNow, seeds: list[str], expand: bool = True, workers: int = WORKERS, on_category=None,
+          until: float | None = None):
     """Read every category reachable from `seeds` (their trees too, when `expand`). Returns
     (products by asin, label by asin, places by asin, stats). A product's label is a subcategory of a real
     category when it has one (else of a collection, else the first category it was seen in); its places are every
@@ -730,65 +733,119 @@ def crawl(store: AmazonNow, seeds: list[str], expand: bool = True, workers: int 
         for k in kids:
             learn(k, root)
 
-    with ThreadPoolExecutor(workers) as ex:
-        pending = {ex.submit(store.read_category, s): s for s in seeds}
-        blocked = None
-        while pending:
-            done, _ = wait(pending, return_when=FIRST_COMPLETED)
-            for f in done:
-                node = pending.pop(f)
-                LAST_PROGRESS[0] = time.time()
-                if f.cancelled():
-                    continue
-                try:
-                    items, tree, capped = f.result()
-                except Blocked as e:
-                    blocked = blocked or e
-                    st["categories_failed"] += 1
-                    continue
-                except Exception as e:  # an unexpected answer shape: skip this category, keep the pass
-                    st["categories_failed"] += 1
-                    slog.warn("az_category_failed", node=node, error=f"{type(e).__name__}: {str(e)[:120]}")
-                    continue
-                listed[node] = {p["asin"] for p in items}
-                st["categories"] += 1
-                st["categories_empty"] += not items
-                if st["categories"] % 50 == 0:
-                    slog.info("az_progress", categories=st["categories"], queued=len(pending), products=len(prods),
-                              requests=store.requests, throttled=store.throttled)
-                if capped:
-                    st["categories_capped"] += 1
-                    slog.warn("az_category_capped", node=node, items=len(items), why=f"still products at page {PAGE_CAP}")
-                for t in tree:
-                    learn(t, (t.get("title") or "").strip())
-                root, title, leaf = info.get(node, ("", "", False))
-                # label: a subcategory of a real category beats one of a collection, which beats anything else
-                rank = (2 if leaf else 1 if node in info else 0) + (3 if _norm(root) not in COLLECTIONS else 0)
-                before = len(prods)
-                for p in items:
-                    a = p["asin"]
-                    prods.setdefault(a, p)
-                    places.setdefault(a, set()).add((root, title))
-                    if a not in label or rank > label[a][2]:
-                        label[a] = (root or "Other", title if title != root else "", rank)
-                # one line per category, as Instamart and Zepto log each subcategory
-                slog.info("az_category", n=st["categories"], cat=root or "?", sub=title if title != root else "",
-                          node=node, items=len(items),
-                          in_stock=sum(in_stock(p) for p in items),
-                          new=len(prods) - before, total=len(prods))
-                if on_category and items:
-                    on_category({p["asin"] for p in items}, prods, label, places)
-                if expand and not blocked:
-                    for nid in info:
-                        if nid not in queued:
-                            queued.add(nid)
-                            pending[ex.submit(store.read_category, nid)] = nid
-            if blocked:  # let the in-flight calls finish, start none
-                for f in list(pending):
-                    f.cancel()
+    suspect: set[str] = set()  # lists read while Amazon was throttling: they may have been cut short
+
+    def read(node: str):
+        before = store.throttled
+        try:
+            return store.read_category(node)
+        finally:
+            if store.throttled != before:
+                suspect.add(node)
+
+    def read_all(nodes, limit: float | None = None) -> Blocked | None:
+        """Read `nodes` and, when `expand`, every category their trees add. Starts nothing new after `limit`."""
+        with ThreadPoolExecutor(workers) as ex:
+            pending = {ex.submit(read, s): s for s in nodes}
+            blocked = None
+            while pending:
+                done, _ = wait(pending, return_when=FIRST_COMPLETED)
+                for f in done:
+                    node = pending.pop(f)
+                    LAST_PROGRESS[0] = time.time()
+                    if f.cancelled():
+                        continue
+                    try:
+                        items, tree, capped = f.result()
+                    except Blocked as e:
+                        blocked = blocked or e
+                        st["categories_failed"] += 1
+                        continue
+                    except Exception as e:  # an unexpected answer shape: skip this category, keep the pass
+                        st["categories_failed"] += 1
+                        slog.warn("az_category_failed", node=node, error=f"{type(e).__name__}: {str(e)[:120]}")
+                        continue
+                    listed[node] = listed.get(node, set()) | {p["asin"] for p in items}
+                    st["categories"] = len(listed)
+                    if items and st["categories"] % 50 == 0:
+                        slog.info("az_progress", categories=st["categories"], queued=len(pending), products=len(prods),
+                                  requests=store.requests, throttled=store.throttled)
+                    if capped:
+                        st["categories_capped"] += 1
+                        slog.warn("az_category_capped", node=node, items=len(items), why=f"still products at page {PAGE_CAP}")
+                    for t in tree:
+                        learn(t, (t.get("title") or "").strip())
+                    root, title, leaf = info.get(node, ("", "", False))
+                    # label: a subcategory of a real category beats one of a collection, which beats anything else
+                    rank = (2 if leaf else 1 if node in info else 0) + (3 if _norm(root) not in COLLECTIONS else 0)
+                    before = len(prods)
+                    for p in items:
+                        a = p["asin"]
+                        prods.setdefault(a, p)
+                        places.setdefault(a, set()).add((root, title))
+                        if a not in label or rank > label[a][2]:
+                            label[a] = (root or "Other", title if title != root else "", rank)
+                    # one line per category, as Instamart and Zepto log each subcategory
+                    slog.info("az_category", n=st["categories"], cat=root or "?", sub=title if title != root else "",
+                              node=node, items=len(items),
+                              in_stock=sum(in_stock(p) for p in items),
+                              new=len(prods) - before, total=len(prods))
+                    if on_category and items:
+                        on_category({p["asin"] for p in items}, prods, label, places)
+                    late = limit is not None and time.time() > limit
+                    if expand and not blocked and not late:
+                        for nid in info:
+                            if nid not in queued:
+                                queued.add(nid)
+                                pending[ex.submit(read, nid)] = nid
+                if blocked or (limit is not None and time.time() > limit):  # let the in-flight calls finish, start none
+                    for f in list(pending):
+                        f.cancel()
+        return blocked
+
+    blocked = read_all(seeds)
+    empty = lambda: [n for n, asins in listed.items() if not asins]
+    st["categories_reread"] = 0
+    if expand and not blocked:
+        reread_empty(read_all, empty, suspect, listed, st, until)
+    st["categories_empty"] = len(empty())
+    if expand and st["categories_empty"] > EMPTY_MAX:
+        st["incomplete"] = True
+        slog.warn("az_incomplete", empty=st["categories_empty"], lists=len(listed),
+                  why="Amazon kept returning empty lists until the time ran out")
     st["blocked"] = str(blocked) if blocked else None
     store.quick = quick_nodes(listed, info)
     return prods, label, places, st
+
+
+def reread_empty(read_all, empty, suspect: set, listed: dict, st: dict, until: float | None) -> None:
+    """User, 23 Dec 2026: "if far more lists than usual come back empty, wait a minute or two and read those again".
+    About 23 of 521 lists are always empty; on 21 Dec (5:30 PM) and 23 Dec (5 AM) Amazon answered 503 or with empty
+    lists for 6-7 minutes and most of the store was missed. So above EMPTY_MAX: wait, try a few lists that are never
+    empty, and once most of those have products again read every empty list, and every one read during throttling."""
+    limit = until if until is not None else time.time() + 900
+    top = set(SEED_NODES[:57])  # the top-level categories
+    for wait_s in EMPTY_WAITS_S:
+        nodes = empty()
+        if len(nodes) <= EMPTY_MAX:
+            return
+        if time.time() + wait_s > limit:
+            break
+        slog.warn("az_empty_lists", empty=len(nodes), lists=len(listed), wait_s=wait_s)
+        LAST_PROGRESS[0] = time.time()
+        time.sleep(wait_s)
+        probe = ([n for n in nodes if n in top] or nodes)[:6]
+        if read_all(probe, limit):
+            return
+        back = sum(bool(listed.get(n)) for n in probe)
+        if back * 2 < len(probe):
+            continue  # still down
+        again = [n for n in dict.fromkeys(empty() + sorted(suspect)) if n not in probe or not listed.get(n)]
+        suspect.clear()
+        slog.info("az_reread", lists=len(again))
+        st["categories_reread"] += len(again) + len(probe)
+        if read_all(again, limit):
+            return
 
 
 def quick_nodes(listed: dict[str, set], info: dict) -> list[str]:
@@ -885,7 +942,7 @@ def quick_checks(db: sqlite3.Connection, store: AmazonNow, until: float, send=se
 
 
 def run_once(db: sqlite3.Connection, store: AmazonNow | None = None, send=send_telegram,
-             only: list[str] | None = None) -> dict:
+             only: list[str] | None = None, until: float | None = None) -> dict:
     """One whole pass over the store. `only`: category ids to limit a test run to (their trees are not followed)."""
     t0 = time.time()
     store = store or AmazonNow()
@@ -948,7 +1005,8 @@ def run_once(db: sqlite3.Connection, store: AmazonNow | None = None, send=send_t
             alert(item, now)
 
     near, near_cats = {"seen": 0, "new": 0}, collections.Counter()
-    raw, label, places, cst = crawl(store, seeds, expand=not only, on_category=None if silent else on_category)
+    raw, label, places, cst = crawl(store, seeds, expand=not only, on_category=None if silent else on_category,
+                                     until=until)
     stats.update({k: v for k, v in cst.items() if k != "blocked"})
     store.label, store.places, store.sent_now = label, places, sent_now  # for quick_checks
     now = time.time()
@@ -988,7 +1046,7 @@ def run_once(db: sqlite3.Connection, store: AmazonNow | None = None, send=send_t
         stats["blocked"] = True
         slog.error("az_blocked", why=cst["blocked"] + ": run amazon_login.py again and refresh AZ_COOKIE")
     ok = not cst["blocked"] and stats["items"] and not stats["errors"]
-    if ok and not only and not stats.get("categories_failed"):
+    if ok and not only and not stats.get("categories_failed") and not stats.get("incomplete"):
         # a product no longer listed anywhere can't be bought: it stops counting as in stock (19 Dec 2026 audit:
         # 137 unlisted products were still marked in stock)
         gone = db.execute("UPDATE items SET in_stock=0 WHERE last_seen < ? AND in_stock=1", (t0,)).rowcount
