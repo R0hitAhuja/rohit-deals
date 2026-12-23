@@ -433,6 +433,14 @@ class DeviceTests(unittest.TestCase):
         self.assertTrue(got[0].startswith("PHONE LOOT DEAL|PRICE- 25,000|MRP- 99,900"), got)
         self.assertEqual(self.scan(self.phone(25000)), [])
 
+    def test_crash_below_3000_without_mrp(self):
+        self.scan(self.phone(49900, mrp=49900))
+        got = self.scan(self.phone(2500, mrp=2500))
+        self.assertTrue(got and got[0].startswith("PHONE PRICE DROP|PRICE- 2,500|USUAL- 49,900"), got)
+        self.assertEqual(self.scan(self.phone(2500, mrp=2500)), [])
+        self.scan(self.phone(1500, pid="MOBKEYPAD", mrp=1500))        # a basic phone stays out
+        self.assertEqual(self.scan(self.phone(1200, pid="MOBKEYPAD", mrp=1500)), [])
+
     def test_failed_send_is_tried_again(self):
         self.scan(self.phone(89100))
         self.ok = False

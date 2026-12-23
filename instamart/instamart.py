@@ -488,7 +488,11 @@ def device_kind(it: dict, db: sqlite3.Connection | None = None) -> str:
             row = db.execute("SELECT MAX(price) FROM runs WHERE spin=?", (it["spin"],)).fetchone()
             top = max(top, (row and row[0]) or 0)
         return "WATCH" if top >= WATCH_MIN_PRICE else ""
-    big = max(it["price"], it.get("mrp") or 0) >= DEVICE_MIN_MRP
+    top = max(it["price"], it.get("mrp") or 0)
+    if db is not None and top < DEVICE_MIN_MRP and sub in DEVICE_SUBS:
+        # no MRP listed and the price crashed: its past price counts (23 Dec 2026)
+        top = max(top, db.execute("SELECT MAX(price) FROM runs WHERE spin=?", (it["spin"],)).fetchone()[0] or 0)
+    big = top >= DEVICE_MIN_MRP
     if sub == "mobiles" and big:
         return "PHONE"
     if sub.startswith("laptops") and big:

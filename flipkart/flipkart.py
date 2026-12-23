@@ -734,9 +734,12 @@ DEVICE_DROP_PCT = 5
 BACK_IN_STOCK_GAP_S = 24 * 3600  # one back-in-stock alert a day at most per device
 
 
-def device_kind(item: dict) -> str:
+def device_kind(item: dict, db: sqlite3.Connection | None = None) -> str:
     kind = DEVICE_KINDS.get(str(item.get("id") or "")[:7], "")
-    return kind if kind and max(item["price"], item.get("mrp") or 0) >= DEVICE_MIN_MRP else ""
+    top = max(item["price"], item.get("mrp") or 0)
+    if kind and db is not None and top < DEVICE_MIN_MRP:  # no MRP listed and the price crashed: its past price counts
+        top = max(top, db.execute("SELECT MAX(price) FROM runs WHERE id=?", (item["id"],)).fetchone()[0] or 0)
+    return kind if top >= DEVICE_MIN_MRP else ""
 
 
 def device_alert(db: sqlite3.Connection, item: dict, now: float) -> tuple[str, float]:
@@ -1213,7 +1216,7 @@ def run_once(db: sqlite3.Connection, client_factory=None, send=send_telegram,
             now = time.time()
             stats["items"] += 1
             stats["in_stock"] += not it["outOfStock"]
-            kind = device_kind(it)
+            kind = device_kind(it, db)
             reason, usual = device_alert(db, it, now) if kind else ("", 0.0)
             alert = bool(reason) if kind else should_alert(db, it)
             history = history_line(db, it["id"], now, it["price"]) if (alert and not silent) else ""

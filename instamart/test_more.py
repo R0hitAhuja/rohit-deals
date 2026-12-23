@@ -388,6 +388,16 @@ class WholeRun(unittest.TestCase):
         self.assertEqual(len(self.sent), 2)
         self.assertIn("Previous: 10", self.sent[1])
 
+    def test_phone_crash_below_3000_without_mrp(self):
+        self.seed()
+        p = lambda spin, price: dict(item(spin, price, price, cat="Electronics and Appliances", sub="Mobiles", thr=70), name="Phone")
+        self.run_with([p("P1", 49900), p("P2", 1500)])
+        self.assertEqual(self.sent, [])
+        time.sleep(0.01)
+        self.run_with([p("P1", 2500), p("P2", 1200)])                 # P2 is a basic phone: stays out
+        self.assertEqual(len(self.sent), 1)
+        self.assertIn("PHONE PRICE DROP|PRICE- 2,500|USUAL- 49,900", self.sent[0])
+
     def test_phone_loot_and_price_drop(self):
         self.seed()
         phone = dict(item("P1", 9000, 40000, cat="Electronics and Appliances", sub="Mobiles", thr=70), name="Galaxy M")
