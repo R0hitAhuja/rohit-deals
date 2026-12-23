@@ -4,6 +4,7 @@ import os, sys, tempfile, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import amazon as a
 
+a.RETRY_WAITS_S = (0.02,) * 3
 FAIL = []
 def check(name, got, want):
     ok = got == want
@@ -285,12 +286,58 @@ check("unlisted products cleared after a complete scan", old, 0)
 st, sent, old = down(24)      # still down for two tries
 check("keeps trying until Amazon is back", (st["items"], len(sent)), (10, 1))
 st, sent, old = down(3)
-check("few empty lists: left alone", (st["categories_empty"], st["categories_reread"]), (3, 0))
+check("few empty lists: retried at once, no long wait", (st["categories_empty"], st["categories_reread"], st["lists_retried"]), (0, 0, 3))
 st, sent, old = down(9999)
 check("never back: no products", st["items"], 0)
 st, sent, old = down(9, until=time.time() + 0.01)
 check("no time left: marked incomplete, nothing cleared", (st.get("incomplete"), old), (True, 1))
 a.EMPTY_MAX, a.EMPTY_WAITS_S = keep
+
+print("\n== small glitches")
+import json
+class GlitchStore(FakeStore):
+    """`bad`: list -> what its first reads return (a number of products each, or an exception)."""
+    def __init__(self, cats, bad, throttled=0):
+        super().__init__(cats, list(cats)); self.bad, self.reads = {k: list(v) for k, v in bad.items()}, a.collections.Counter()
+        self.throttled = throttled
+    def read_category(self, node, stop_on_throttle=False):
+        self.reads[node] += 1
+        items, tree, capped = super().read_category(node)
+        if self.bad.get(node):
+            n = self.bad[node].pop(0)
+            if isinstance(n, Exception):
+                raise n
+            items = items[:n]
+        return items, tree, capped
+gcats = {"1": L("Dairy, Bread & Eggs", "Milk", [P(f"M{i}", f"Plain Milk {i}", 40 if i == 9 else 90, 100) for i in range(10)]),
+         "2": L("Dairy, Bread & Eggs", "Bread", [P(f"B{i}", f"Plain Bread {i}", 90, 100) for i in range(5)]),
+         "3": L("Dairy, Bread & Eggs", "Always blank", [])}
+def glitch(bad, usual={"1": 10, "2": 5, "3": 0}, **k):
+    db = fresh_db(); db.execute("INSERT INTO meta VALUES ('seeded','1')"); db.execute("INSERT INTO meta VALUES ('dry_run_marks_cleared','0')")
+    if usual is not None:
+        db.execute("INSERT INTO meta VALUES ('list_counts',?)", (json.dumps(usual),))
+    db.execute("INSERT INTO items (id,name,price,mrp,pct,in_stock,last_seen) VALUES ('OLD','Old',1,1,0,1,1)")
+    a.MODE = "send"; a.SEED_NODES = list(gcats); sent = []
+    store = GlitchStore(gcats, bad, k.pop("throttled", 0))
+    st = a.run_once(db, store=store, send=lambda t: (sent.append(t), True)[1], **k)
+    row = db.execute("select v from meta where k='list_counts'").fetchone()
+    return st, sent, store.reads, json.loads(row[0]) if row else None, db.execute("select in_stock from items where id='OLD'").fetchone()[0]
+st, sent, reads, counts, old = glitch({})
+check("nothing wrong: no retry, blank list left alone", (dict(reads), st["lists_retried"]), ({"1": 1, "2": 1, "3": 1}, 0))
+st, sent, reads, counts, old = glitch({"1": [0]})
+check("one blank list: read again, deal sent once", (st["items"], len(sent), reads["1"], reads["2"]), (15, 1, 2, 1))
+st, sent, reads, counts, old = glitch({"1": [2, 2]})
+check("cut-short list: read again until whole", (st["items"], len(sent), reads["1"], old), (15, 1, 3, 0))
+st, sent, reads, counts, old = glitch({"1": [4] * 9})
+check("list really shrank: 3 tries, new count kept, unlisted cleared", (reads["1"], counts["1"], old), (4, 4, 0))
+st, sent, reads, counts, old = glitch({"1": [4] * 9}, throttled=2)
+check("short while Amazon struggles: usual count kept, nothing cleared", (reads["1"], counts["1"], st["lists_short"], old), (4, 10, 1, 1))
+st, sent, reads, counts, old = glitch({"1": [0]}, usual=None)
+check("first run, no counts: blank lists retried, counts saved", (st["items"], reads["3"], counts), (15, 4, {"1": 10, "2": 5, "3": 0}))
+st, sent, reads, counts, old = glitch({"1": [0] * 9}, until=time.time())
+check("no time left: no retry", reads["1"], 1)
+st, sent, reads, counts, old = glitch({"1": [0, a.Blocked("x")]})
+check("blocked during a retry: reported, counts and stock untouched", (st.get("blocked"), counts["1"], old), (True, 10, 1))
 
 print("\n== chocolate bar 60")
 CH = {("Chocolates & Ice-cream", "Ice Creams")}

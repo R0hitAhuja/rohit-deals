@@ -49,6 +49,9 @@ PAGE_CAP = int(os.getenv("AZ_PAGE_CAP", "30"))  # never read more pages than thi
 BACKOFF_S = (5, 20, 60, 120)  # a throttle pauses every worker this long (longer each time in a row)
 EMPTY_MAX = int(os.getenv("AZ_EMPTY_MAX", "45"))  # more empty lists than this (usual: ~23) = Amazon had a bad spell
 EMPTY_WAITS_S = (60, 60, 90, 90, 120, 120, 120)  # wait before each try to read them again
+RETRY_WAITS_S = (5, 10, 20)  # wait before each of the 3 tries to read a list again that came back blank or short
+SHORT_PART = 0.8  # short = fewer products than this part of its count in the last good scan
+RETRY_MAX_S = 120
 MAX_THROTTLE_STREAK = 8  # this many throttles in a row ends the pass
 # Quick checks (user, 22 Dec 2026: a 96% off combo came and went between two scans): between full scans, the deal
 # lists only (quick_nodes, ~130 requests) are read again every QUICK_GAP_S. 0 turns them off.
@@ -710,7 +713,7 @@ LAST_PROGRESS = [time.time()]
 
 
 def crawl(store: AmazonNow, seeds: list[str], expand: bool = True, workers: int = WORKERS, on_category=None,
-          until: float | None = None):
+          until: float | None = None, usual: dict[str, int] | None = None):
     """Read every category reachable from `seeds` (their trees too, when `expand`). Returns
     (products by asin, label by asin, places by asin, stats). A product's label is a subcategory of a real
     category when it has one (else of a collection, else the first category it was seen in); its places are every
@@ -806,8 +809,16 @@ def crawl(store: AmazonNow, seeds: list[str], expand: bool = True, workers: int 
     blocked = read_all(seeds)
     empty = lambda: [n for n, asins in listed.items() if not asins]
     st["categories_reread"] = 0
+    st["lists_retried"], still_short = 0, []
     if expand and not blocked:
-        reread_empty(read_all, empty, suspect, listed, st, until)
+        blocked = reread_empty(read_all, empty, suspect, listed, st, until)
+        if not blocked and len(empty()) <= EMPTY_MAX:
+            blocked, still_short = retry_short(read_all, listed, usual or {}, st, until)
+    # Amazon was struggling and some lists never came back whole: their products may still be on sale
+    st["lists_short"] = len(still_short) if store.throttled else 0
+    store.list_counts = {n: len(asins) for n, asins in listed.items()}
+    if st["lists_short"]:  # keep the usual count of those, so the next scan can tell they are short
+        store.list_counts.update({n: usual[n] for n in still_short if usual and n in usual})
     st["categories_empty"] = len(empty())
     if expand and st["categories_empty"] > EMPTY_MAX:
         st["incomplete"] = True
@@ -818,7 +829,7 @@ def crawl(store: AmazonNow, seeds: list[str], expand: bool = True, workers: int 
     return prods, label, places, st
 
 
-def reread_empty(read_all, empty, suspect: set, listed: dict, st: dict, until: float | None) -> None:
+def reread_empty(read_all, empty, suspect: set, listed: dict, st: dict, until: float | None) -> Blocked | None:
     """User, 23 Dec 2026: "if far more lists than usual come back empty, wait a minute or two and read those again".
     About 23 of 521 lists are always empty; on 21 Dec (5:30 PM) and 23 Dec (5 AM) Amazon answered 503 or with empty
     lists for 6-7 minutes and most of the store was missed. So above EMPTY_MAX: wait, try a few lists that are never
@@ -828,15 +839,15 @@ def reread_empty(read_all, empty, suspect: set, listed: dict, st: dict, until: f
     for wait_s in EMPTY_WAITS_S:
         nodes = empty()
         if len(nodes) <= EMPTY_MAX:
-            return
+            return None
         if time.time() + wait_s > limit:
             break
         slog.warn("az_empty_lists", empty=len(nodes), lists=len(listed), wait_s=wait_s)
         LAST_PROGRESS[0] = time.time()
         time.sleep(wait_s)
         probe = ([n for n in nodes if n in top] or nodes)[:6]
-        if read_all(probe, limit):
-            return
+        if blocked := read_all(probe, limit):
+            return blocked
         back = sum(bool(listed.get(n)) for n in probe)
         if back * 2 < len(probe):
             continue  # still down
@@ -844,8 +855,32 @@ def reread_empty(read_all, empty, suspect: set, listed: dict, st: dict, until: f
         suspect.clear()
         slog.info("az_reread", lists=len(again))
         st["categories_reread"] += len(again) + len(probe)
-        if read_all(again, limit):
-            return
+        if blocked := read_all(again, limit):
+            return blocked
+    return None
+
+
+def retry_short(read_all, listed: dict, usual: dict[str, int], st: dict, until: float | None):
+    """User, 23 Dec 2026: retry a list that comes back empty, 3 times at most, a few seconds apart. In 42 normal scans
+    20 lists were always empty, and some lists came back cut short (208, 22, 206 products), so a list is read again when
+    it has under SHORT_PART of its products in the last good scan, or is empty and new. Returns (blocked, still short)."""
+    def short() -> list[str]:
+        return [n for n, asins in listed.items()
+                if (len(asins) < SHORT_PART * usual[n] if n in usual else not asins)]
+    limit = min(time.time() + RETRY_MAX_S, until if until is not None else float("inf"))
+    nodes = first = short()
+    for wait_s in RETRY_WAITS_S:
+        if not nodes or time.time() + wait_s > limit:
+            break
+        LAST_PROGRESS[0] = time.time()
+        time.sleep(wait_s)
+        st["lists_retried"] += len(nodes)
+        if blocked := read_all(nodes, limit):
+            return blocked, short()
+        nodes = short()
+    if first:
+        slog.info("az_retry", lists=len(first), recovered=len(set(first) - set(nodes)), still_short=len(nodes))
+    return None, nodes
 
 
 def quick_nodes(listed: dict[str, set], info: dict) -> list[str]:
@@ -1004,9 +1039,11 @@ def run_once(db: sqlite3.Connection, store: AmazonNow | None = None, send=send_t
             load_history(db, item)
             alert(item, now)
 
+    row = db.execute("SELECT v FROM meta WHERE k='list_counts'").fetchone()
+    usual = json.loads(row[0]) if row else {}  # list -> its products in the last good scan
     near, near_cats = {"seen": 0, "new": 0}, collections.Counter()
     raw, label, places, cst = crawl(store, seeds, expand=not only, on_category=None if silent else on_category,
-                                     until=until)
+                                     until=until, usual=usual)
     stats.update({k: v for k, v in cst.items() if k != "blocked"})
     store.label, store.places, store.sent_now = label, places, sent_now  # for quick_checks
     now = time.time()
@@ -1046,7 +1083,11 @@ def run_once(db: sqlite3.Connection, store: AmazonNow | None = None, send=send_t
         stats["blocked"] = True
         slog.error("az_blocked", why=cst["blocked"] + ": run amazon_login.py again and refresh AZ_COOKIE")
     ok = not cst["blocked"] and stats["items"] and not stats["errors"]
-    if ok and not only and not stats.get("categories_failed") and not stats.get("incomplete"):
+    whole = ok and not only and not stats.get("categories_failed") and not stats.get("incomplete")
+    if whole:
+        db.execute("INSERT OR REPLACE INTO meta VALUES ('list_counts', ?)", (json.dumps(store.list_counts),))
+        db.commit()
+    if whole and not stats.get("lists_short"):
         # a product no longer listed anywhere can't be bought: it stops counting as in stock (19 Dec 2026 audit:
         # 137 unlisted products were still marked in stock)
         gone = db.execute("UPDATE items SET in_stock=0 WHERE last_seen < ? AND in_stock=1", (t0,)).rowcount
