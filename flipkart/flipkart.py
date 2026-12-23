@@ -724,9 +724,59 @@ def needed_pct(item: dict) -> float:
     return needed_rule(item)[0]
 
 
+# 23 Dec 2026 (user: "Yes add"): phones, laptops and tablets follow Instamart's device rules, not the % off MRP bars: a
+# DEVICE_DROP_PCT drop below their lowest price on record, back in stock, or DEVICE_LOOT_PCT off MRP. (An iPhone 17 at
+# 89,100 of 99,900 could never reach a 70% bar.) Flipkart's product ids name the kind: pid_MOB..., pid_COM..., pid_TAB...
+DEVICE_KINDS = {"pid_MOB": "PHONE", "pid_COM": "LAPTOP", "pid_TAB": "TABLET"}
+DEVICE_MIN_MRP = 3000  # skips feature phones (by MRP, so a phone crashing below 3,000 still counts)
+DEVICE_LOOT_PCT = 70
+DEVICE_DROP_PCT = 5
+BACK_IN_STOCK_GAP_S = 24 * 3600  # one back-in-stock alert a day at most per device
+
+
+def device_kind(item: dict) -> str:
+    kind = DEVICE_KINDS.get(str(item.get("id") or "")[:7], "")
+    return kind if kind and max(item["price"], item.get("mrp") or 0) >= DEVICE_MIN_MRP else ""
+
+
+def device_alert(db: sqlite3.Connection, item: dict, now: float) -> tuple[str, float]:
+    """('PRICE DROP' | 'LOOT DEAL' | 'BACK IN STOCK' | '', usual price), from what was stored before this check."""
+    if item.get("outOfStock") or item["price"] <= 0:
+        return "", 0.0
+    prev = db.execute("SELECT in_stock, alerted_price, alert_ts FROM items WHERE id=?", (item["id"],)).fetchone()
+    checks: dict[float, int] = {}
+    for p, c in db.execute("SELECT price, checks FROM runs WHERE id=? AND last_ts>=?",
+                           (item["id"], now - HISTORY_DAYS * 86400)):
+        checks[p] = checks.get(p, 0) + c
+    usual = max(checks, key=checks.get) if checks else 0.0
+    cut = 1 - DEVICE_DROP_PCT / 100
+    cheaper = not prev or prev[1] is None or item["price"] <= prev[1] * cut  # than the last alert
+    if checks and cheaper and item["price"] <= min(checks) * cut:
+        return "PRICE DROP", usual
+    if cheaper and item["discount"] >= DEVICE_LOOT_PCT:
+        return "LOOT DEAL", usual
+    if prev and prev[0] == 0 and (prev[2] is None or now - prev[2] > BACK_IN_STOCK_GAP_S):
+        return "BACK IN STOCK", usual
+    return "", usual
+
+
+def device_message(item: dict, kind: str, reason: str, usual: float, history: str = "") -> str:
+    """As Instamart's: 'PHONE PRICE DROP|PRICE- 75,000|USUAL- 89,100', then how far below its usual price it is."""
+    below = usual > item["price"]
+    head, name = f"{kind} {reason}|PRICE- {_rs(item['price'])}", item["name"]
+    if below:
+        head += f"|USUAL- {_rs(usual)}"
+        name = f"{(1 - item['price'] / usual) * 100:.0f}% below its usual Flipkart price: {name}"
+    elif reason == "LOOT DEAL":
+        head += f"|MRP- {_rs(item['mrp'])}"
+        name = f"{item['discount']}% Off: {name}"
+    lines = [head, "", name, ""] + ([history, ""] if history else []) + ["Flipkart Minutes"]
+    return "\n".join(lines + (["", item["url"]] if item.get("url") else []))
+
+
 def is_near_miss(item: dict) -> bool:
     """In stock, not blacklisted, not a deal, not a trinket over cap, and within NEAR_PCT points below its bar."""
-    if item.get("outOfStock") or item["price"] <= 0 or is_blacklisted(item) or is_deal(item):
+    if item.get("outOfStock") or item["price"] <= 0 or device_kind(item) or is_blacklisted(item) or is_deal(item):
         return False
     cap = brand_price_cap(item)
     if cap and item["price"] > cap[1]:
@@ -932,7 +982,7 @@ def fetch_source(client: FlipkartClient, src: dict, max_pages: int = MAX_PAGES) 
         if is_glitch:
             if max(p["price"] for p in page_prods) > FLASH_PRICE:
                 break
-        else:
+        elif not any(device_kind(p) for p in page_prods):  # devices: read to the end, their alerts don't use % off
             if max(p["discount"] for p in page_prods) < stop_line:
                 break
         next_page = pages_read + 1
@@ -1163,8 +1213,20 @@ def run_once(db: sqlite3.Connection, client_factory=None, send=send_telegram,
             now = time.time()
             stats["items"] += 1
             stats["in_stock"] += not it["outOfStock"]
-            alert = should_alert(db, it)
+            kind = device_kind(it)
+            reason, usual = device_alert(db, it, now) if kind else ("", 0.0)
+            alert = bool(reason) if kind else should_alert(db, it)
             history = history_line(db, it["id"], now, it["price"]) if (alert and not silent) else ""
+            if reason and not silent:
+                # sent before the new price is stored: if Telegram fails, the next scan sees the same change again
+                cat_deals += 1
+                stats["deals"] += 1
+                slog.info("fk_device", kind=kind, reason=reason, price=it["price"], usual=usual, mrp=it["mrp"],
+                          title=it["name"][:80], url=it["url"])
+                if not send(device_message(it, kind, reason, usual, history)):
+                    stats["errors"] += 1
+                    continue
+                stats["sent"] += 1
             record(db, it, now)
             if not it.get("outOfStock"):
                 record_price(db, it["id"], it["price"], now)
@@ -1181,6 +1243,9 @@ def run_once(db: sqlite3.Connection, client_factory=None, send=send_telegram,
             if alert and silent:
                 stats["silent"] += 1
                 mark_alerted(db, it, now)
+            elif reason:  # a device, sent above
+                if MODE == "send":
+                    mark_alerted(db, it, now)
             elif alert:
                 cat_deals += 1
                 stats["deals"] += 1

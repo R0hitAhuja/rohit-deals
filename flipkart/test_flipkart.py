@@ -371,5 +371,105 @@ class RulesAndFlowTests(unittest.TestCase):
         self.assertEqual(len(prods), 12)
 
 
+class DeviceTests(unittest.TestCase):
+    def setUp(self):
+        self.db = flipkart.db_open(os.path.join(tempfile.mkdtemp(), "t.db"))
+        self.db.execute("INSERT INTO meta VALUES ('seeded','1')")
+        self.sent, self.ok = [], True
+
+    def scan(self, *items, mode="send"):
+        """One whole pass over (pid, title, price, mrp, in stock) items."""
+        prods = [_rome_std_item(p, t, price, mrp, round(100 * (1 - price / mrp)), "IN_STOCK" if stock else "OUT_OF_STOCK", "X")
+                 for p, t, price, mrp, stock in items]
+
+        class Client:
+            requests = throttled = 0
+            def fetch_page(self, uri, page_num=1, pagination_ctx=None): return _wrap_slots(prods)
+            def close(self): pass
+
+        def send(text):
+            self.sent.append(text)
+            return self.ok
+        src = [{"name": "Mobiles", "uri": "/m?marketplace=HYPERLOCAL"}]
+        n = len(self.sent)
+        with mock.patch.object(flipkart, "MODE", mode), mock.patch.object(flipkart, "SOURCES", src), \
+                mock.patch.object(flipkart, "DISCOVER_SUBS", False):
+            self.stats = flipkart.run_once(self.db, client_factory=Client, send=send)
+        return self.sent[n:]
+
+    def phone(self, price, stock=True, pid="MOBX1", title="Apple iPhone 17 (Black, 256 GB)", mrp=99900):
+        return (pid, title, price, mrp, stock)
+
+    def test_kind(self):
+        k = lambda pid, price=9000, mrp=9000: flipkart.device_kind({"id": pid, "price": price, "mrp": mrp})
+        self.assertEqual([k("pid_MOBA"), k("pid_COMA"), k("pid_TABA")], ["PHONE", "LAPTOP", "TABLET"])
+        self.assertEqual([k("pid_BKPLAPTOPBAG"), k("pid_PWBA"), k("pid_ACCA"), k("lid_MOB")], [""] * 4)
+        self.assertEqual([k("pid_MOBA", 1200, 1800), k("pid_MOBA", 1200, 15000)], ["", "PHONE"])
+
+    def test_price_drop(self):
+        self.assertEqual(self.scan(self.phone(89100)), [])            # first sighting: nothing to compare with
+        self.assertEqual(self.scan(self.phone(86000)), [])            # 3.5% down
+        got = self.scan(self.phone(75000))
+        self.assertEqual(len(got), 1)
+        self.assertTrue(got[0].startswith("PHONE PRICE DROP|PRICE- 75,000|USUAL- 89,100"), got[0])
+        self.assertIn("16% below its usual Flipkart price", got[0])
+        self.assertEqual(self.scan(self.phone(75000)), [])            # once only
+        self.assertEqual(self.scan(self.phone(89100)), [])
+        self.assertEqual(self.scan(self.phone(75000)), [])            # not a new low
+        self.assertEqual(len(self.scan(self.phone(70000))), 1)
+
+    def test_back_in_stock_once_a_day(self):
+        self.scan(self.phone(89100))
+        self.assertEqual(self.scan(self.phone(89100, False)), [])
+        got = self.scan(self.phone(89100))
+        self.assertEqual([g.split("|")[0] for g in got], ["PHONE BACK IN STOCK"])
+        self.scan(self.phone(89100, False))
+        self.assertEqual(self.scan(self.phone(89100)), [])
+        self.db.execute("UPDATE items SET alert_ts=alert_ts-90000, in_stock=0")
+        self.assertEqual(len(self.scan(self.phone(89100))), 1)
+
+    def test_loot_without_history(self):
+        got = self.scan(self.phone(25000))
+        self.assertTrue(got[0].startswith("PHONE LOOT DEAL|PRICE- 25,000|MRP- 99,900"), got)
+        self.assertEqual(self.scan(self.phone(25000)), [])
+
+    def test_failed_send_is_tried_again(self):
+        self.scan(self.phone(89100))
+        self.ok = False
+        self.assertEqual(len(self.scan(self.phone(75000))), 1)
+        self.assertEqual(self.stats["errors"], 1)
+        self.ok = True
+        self.assertEqual(len(self.scan(self.phone(75000))), 1)
+        self.assertEqual(self.scan(self.phone(75000)), [])
+
+    def test_title_words_do_not_hide_a_phone(self):
+        p = lambda price: self.phone(price, title="Samsung Galaxy S25 with Gorilla Glass")
+        self.scan(p(60000))
+        self.assertEqual(len(self.scan(p(50000))), 1)
+
+    def test_other_products_keep_their_bars(self):
+        bag = lambda price: ("BKPX", "Gear Laptop Backpack", price, 4000, True)
+        self.scan(bag(2000))
+        self.assertEqual(self.scan(bag(1500)), [])                    # 25% cheaper, 62% off: under the 80% bar
+        got = self.scan(bag(400))
+        self.assertIn("90% Off", got[0])
+
+    def test_dry_run_marks_nothing(self):
+        self.scan(self.phone(89100))
+        self.assertEqual(len(self.scan(self.phone(75000), mode="log")), 1)
+        self.assertIsNone(self.db.execute("SELECT alerted_price FROM items").fetchone()[0])
+
+    def test_device_lists_are_read_to_the_end(self):
+        def page(n):
+            d = _wrap_slots([_rome_std_item(f"MOB{n}{i}", "Phone", 50000, 55000, 9) for i in range(8)])
+            d["RESPONSE"]["pageData"] = {"hasMorePages": n < 3}
+            return d
+
+        class Client:
+            def fetch_page(self, uri, page_num=1, pagination_ctx=None): return page(page_num)
+        prods, _, pages = flipkart.fetch_source(Client(), {"name": "Mobiles", "uri": "/m?sort=discount"})
+        self.assertEqual((len(prods), pages), (24, 3))
+
+
 if __name__ == "__main__":
     unittest.main()
