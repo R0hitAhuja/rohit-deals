@@ -154,6 +154,60 @@ class Pass(unittest.TestCase):
         items = instamart.fetch_all(c, "1", categories=[("Toys and Stationery", "IM Meatsy")], report=report)
         self.assertEqual((set(items), report["failed_categories"]), ({"A"}, []))
 
+    def blank_pass(self, replies, subs=("Oats",), pages=None):
+        """One pass where a section answers with `replies[(name, page)]` first, then normally."""
+        full = pages or {(n, 0): page([prod(n, 5, 100)]) for n in subs}
+        c = FakeClient({"Cereals": cat_page([(str(i), n) for i, n in enumerate(subs)])}, full)
+        normal, waits = c.call, []
+
+        def call(method, url, body=None):
+            got = normal(method, url, body)
+            if body is not None:
+                left = replies.get((body["filterName"], int(up.parse_qs(up.urlsplit(url).query)["pageNo"][0])))
+                if left:
+                    r = left.pop(0)
+                    if isinstance(r, Exception):
+                        raise r
+                    return r
+            return got
+        c.call, c.sleep = call, waits.append
+        seen, report = [], {}
+        items = instamart.fetch_all(c, "1", categories=[("Cereals", "taxonomy 5")], on_item=lambda i: seen.append(i["spin"]),
+                                    report=report)
+        reads = sum(1 for _, b in c.calls if b is not None)
+        return set(items), seen, report, reads, waits
+
+    def test_no_blank_section_no_retry(self):
+        items, _, report, reads, waits = self.blank_pass({})
+        self.assertEqual((items, reads, waits, report["sections_blank"]), ({"Oats"}, 1, [], 0))
+
+    def test_blank_section_read_again(self):
+        items, seen, report, reads, _ = self.blank_pass({("Oats", 0): [page([]), None]}, subs=("Oats", "Muesli"))
+        self.assertEqual((items, sorted(seen), reads), ({"Oats", "Muesli"}, ["Muesli", "Oats"], 4))
+        self.assertEqual((report["sections_blank"], report["sections_still_blank"]), (1, 0))
+
+    def test_always_blank_section_tried_3_times(self):
+        items, _, report, reads, waits = self.blank_pass({("Oats", 0): [page([])] * 9})
+        self.assertEqual((items, reads, len(waits), report["sections_still_blank"]), (set(), 4, 3, 1))
+
+    def test_no_reply_on_a_later_page_resumes_there(self):
+        pages = {("Oats", 0): page([prod("A", 5, 100)], nxt=(1, "20")), ("Oats", 1): page([prod("B", 5, 100)])}
+        items, seen, _, reads, _ = self.blank_pass({("Oats", 1): [None]}, pages=pages)
+        self.assertEqual((items, seen, reads), ({"A", "B"}, ["A", "B"], 3))
+
+    def test_empty_last_page_is_not_blank(self):
+        pages = {("Oats", 0): page([prod("A", 5, 100)], nxt=(1, "20")), ("Oats", 1): page([])}
+        self.assertEqual(self.blank_pass({}, pages=pages)[2]["sections_blank"], 0)
+
+    def test_many_blank_sections_wait_longer(self):
+        subs = tuple(f"S{i}" for i in range(6))
+        items, _, _, _, waits = self.blank_pass({(s, 0): [page([])] for s in subs}, subs=subs)
+        self.assertEqual((items, waits), (set(subs), [instamart.BLANK_WAITS_S[0]]))
+
+    def test_throttled_during_retry_keeps_the_pass(self):
+        items, _, report, _, _ = self.blank_pass({("Oats", 0): [page([]), instamart.Throttled("x")]}, subs=("Oats", "Muesli"))
+        self.assertEqual((items, report["sections_still_blank"]), ({"Muesli"}, 1))
+
     def test_wrong_city_is_flagged(self):
         c = FakeClient({"Masalas": cat_page([("1", "A")], lat=12.909, lng=77.697)}, {})
         with mock.patch.dict(os.environ, {"IM_LAT": "10.501", "IM_LNG": "70.501"}), \

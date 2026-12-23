@@ -468,6 +468,9 @@ def categories(client: Client) -> tuple[list[tuple[str, str]], str]:
 
 # 15 Dec 2026 (user: "Yes both"; then "Also add macbooks, laptop, etc"): phones, laptops, tablets and monitors alert on a 5%+ drop below their lowest Instamart price, or on coming
 # back in stock, never on % off MRP (Instamart's phone MRPs are far above launch prices: Galaxy M47 MRP 46,999, launch 25,999).
+BLANK_USUAL = 3  # up to this many blank sections in one worker's pass is normal
+BLANK_WAITS_SHORT_S = (5, 5, 5)
+BLANK_WAITS_S = (15, 45, 90)
 DEVICE_SUBS = {"mobiles", "laptops, tablets and monitors", "smartwatches"}
 # Premium watches by SELLING price (user, 15 Dec: "Do what's recommended"): MRP can't be used, budget watches claim it
 # (Fire-Boltt Vetra 1,139 with MRP 19,999). Apple Watch sells at 26,999+; budget boAt/Noise/Fire-Boltt at 815-1,399.
@@ -505,6 +508,33 @@ def device_kind(it: dict, db: sqlite3.Connection | None = None) -> str:
     return ""
 
 
+def retry_blank(client: Client, read_section, blank: list, report: dict | None) -> None:
+    """Read the sections that came back blank again, 3 times at most, at the end of the pass (user, 23 Dec 2026: "yes, add
+    blank-section retries"). At 4 PM that day 43 of 486 sections were blank for a few minutes, with no warning. About 7
+    are always blank, so with only a few the waits are short."""
+    first = len(blank)
+    for wait_s in BLANK_WAITS_S if first > BLANK_USUAL else BLANK_WAITS_SHORT_S:
+        if not blank:
+            break
+        client.sleep(wait_s)
+        left = []
+        try:
+            for i, (cat, tt, fid, fname, thr, page, off) in enumerate(blank):
+                at = read_section(cat, tt, fid, fname, thr, page, off)
+                if at:
+                    left.append((cat, tt, fid, fname, thr, *at))
+        except Throttled as e:  # everything else was read: keep the pass, leave the rest for the next one
+            slog.warn("im_blank_retry_stopped", reason=str(e))
+            blank = left + blank[i:]
+            break
+        blank = left
+    if first:
+        slog.info("im_blank_retry", sections=first, recovered=first - len(blank), still_blank=len(blank),
+                  names=[b[3][:40] for b in blank[:10]])
+    if report is not None:
+        report.update(sections_blank=first, sections_still_blank=len(blank))
+
+
 def fetch_all(client: Client, sid: str, pages: int = PAGES, categories=None, on_item=None, sort: str = SORT,
               report: dict | None = None, plan: list[dict] | None = None) -> dict:
     """Every product seen this pass. on_item(item) is called as each one is read (so alerts go out during the pass).
@@ -523,6 +553,41 @@ def fetch_all(client: Client, sid: str, pages: int = PAGES, categories=None, on_
     failed = []
     if report is not None:  # 15 Dec 2026: for the live progress card
         report["categories_total"] = len(categories)
+    blank: list = []  # sections that gave no products, or whose next page got no reply
+
+    def read_section(cat, tt, fid, fname, thr, page=0, items_off="0") -> tuple[int, str] | None:
+        """Read one subcategory from `page` on. Returns where to try again if it came back blank, else None."""
+        again, new = None, 0
+        for _ in range(pages):
+            url = (f"{ORIGIN}/api/instamart/category-listing/filter/v2?storeId={sid}&primaryStoreId={sid}"
+                   f"&secondaryStoreId=&pageNo={page}&offset={page}&page_name=category_listing_filter")
+            body = {"categoryName": cat, "filterName": fname, "filterId": fid, "taxonomyType": tt,
+                    "items_offset": items_off, "facets": [], "sortAttribute": sort}
+            d = client.call("POST", url, body)
+            got = parse_items(d, sid, cat, fname) if d else {}
+            if not d or (not got and page == 0):
+                again = (page, items_off)
+                break
+            for k, it in got.items():
+                if thr is not None:
+                    it["thr"] = thr
+                if k not in items:
+                    items[k] = it
+                    new += 1
+                    if on_item:
+                        on_item(it)
+            nxt = next_page(d)
+            if not got or not nxt:
+                break
+            line = thr if thr is not None else CATEGORY_ALERT_PCT.get(cat, ALERT_PCT)
+            if fname.strip().lower() not in DEVICE_SUBS and max(i["pct"] for i in got.values()) < line - STOP_MARGIN:
+                break  # sorted biggest discount first: the rest of this subcategory is below the alert line
+                # (phones and tablets are read to the end: their alerts don't use % off MRP)
+            page, items_off = nxt
+        if new:
+            slog.info("im_subcategory_done", category=cat, subcategory=fname[:40], items=new, pages=page + 1, total_so_far=len(items))
+        return again
+
     queue, retried, served_logged = list(enumerate(categories, 1)), set(), False
     while queue:
         ci, (cat, tt) = queue.pop(0)
@@ -566,36 +631,11 @@ def fetch_all(client: Client, sid: str, pages: int = PAGES, categories=None, on_
             skipped = []
         slog.info("im_category", n=ci, total=len(categories), category=cat, subcategories=len(subs),
                   other_workers=len(skipped))
-        for si, (fid, fname, thr) in enumerate(subs, 1):
-            page, items_off = 0, "0"
-            sub_items = 0
-            for _ in range(pages):
-                url = (f"{ORIGIN}/api/instamart/category-listing/filter/v2?storeId={sid}&primaryStoreId={sid}"
-                       f"&secondaryStoreId=&pageNo={page}&offset={page}&page_name=category_listing_filter")
-                body = {"categoryName": cat, "filterName": fname, "filterId": fid, "taxonomyType": tt,
-                        "items_offset": items_off, "facets": [], "sortAttribute": sort}
-                d = client.call("POST", url, body)
-                if not d:
-                    break
-                got = parse_items(d, sid, cat, fname)
-                for k, it in got.items():
-                    if thr is not None:
-                        it["thr"] = thr
-                    if k not in items:
-                        items[k] = it
-                        sub_items += 1
-                        if on_item:
-                            on_item(it)
-                nxt = next_page(d)
-                if not got or not nxt:
-                    break
-                line = thr if thr is not None else CATEGORY_ALERT_PCT.get(cat, ALERT_PCT)
-                if fname.strip().lower() not in DEVICE_SUBS and max(i["pct"] for i in got.values()) < line - STOP_MARGIN:
-                    break  # sorted biggest discount first: the rest of this subcategory is below the alert line
-                    # (phones and tablets are read to the end: their alerts don't use % off MRP)
-                page, items_off = nxt
-            if sub_items:
-                slog.info("im_subcategory_done", category=cat, subcategory=fname[:40], items=sub_items, pages=page + 1, total_so_far=len(items))
+        for fid, fname, thr in subs:
+            at = read_section(cat, tt, fid, fname, thr)
+            if at:
+                blank.append((cat, tt, fid, fname, thr, *at))
+    retry_blank(client, read_section, blank, report)
     if report is not None:
         report.update(categories=len(categories), category_source=source, failed_categories=failed)
     return items
