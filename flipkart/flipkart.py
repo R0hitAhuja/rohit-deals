@@ -966,6 +966,8 @@ def fetch_source(client: FlipkartClient, src: dict, max_pages: int = MAX_PAGES) 
     is_glitch = bool(src.get("is_price_error_scan") or "price_asc" in uri)
     bar = needed_pct({"cat": cat_name, "name": ""})
     stop_line = bar - STOP_MARGIN
+    # "read_all" in a source: no early stop. Flipkart does not return every list biggest discount first (25 Dec 2026: a
+    # 94% off gift box was missed, no list the scanner read had gift boxes).
 
     first = client.fetch_page(uri)
     if not first:
@@ -985,7 +987,7 @@ def fetch_source(client: FlipkartClient, src: dict, max_pages: int = MAX_PAGES) 
         if is_glitch:
             if max(p["price"] for p in page_prods) > FLASH_PRICE:
                 break
-        elif not any(device_kind(p) for p in page_prods):  # devices: read to the end, their alerts don't use % off
+        elif not src.get("read_all") and not any(device_kind(p) for p in page_prods):  # devices: read to the end, their alerts don't use % off
             if max(p["discount"] for p in page_prods) < stop_line:
                 break
         next_page = pages_read + 1
