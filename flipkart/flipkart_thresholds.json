@@ -545,6 +545,11 @@
       "uri": "/hyperlocal/hloc/4901/pr?sid=hloc%2F0049%2F4901&marketplace=HYPERLOCAL&sort=discount"
     },
     {
+      "name": "Gift Boxes",
+      "uri": "/hyperlocal/pr?sid=bro%2Czwb%2Cvvx&marketplace=HYPERLOCAL&sort=discount",
+      "read_all": true
+    },
+    {
       "name": "⚡ Price Errors & ₹1-₹4 Loot",
       "uri": "/hyperlocal/pr?sid=73z&marketplace=HYPERLOCAL&sort=price_asc",
       "is_price_error_scan": true

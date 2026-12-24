@@ -354,6 +354,26 @@ class RulesAndFlowTests(unittest.TestCase):
             self.assertFalse(flipkart.should_alert(db, j12))
             db.close()
 
+    def test_read_all_does_not_stop_early(self):
+        class Client:
+            def fetch_page(self, uri, page_num=1, pagination_ctx=None):
+                if page_num > 3:
+                    return _wrap_slots([])
+                disc = 94 if page_num == 3 else 10
+                return _wrap_slots([_rome_std_item(f"P{page_num}{i}", "Gift Box", 100, 1000, disc) for i in range(8)])
+        src = {"name": "Gift Boxes", "uri": "/hyperlocal/pr?sid=x"}
+        self.assertEqual(len(flipkart.fetch_source(Client(), src)[0]), 8)
+        got = flipkart.fetch_source(Client(), {**src, "read_all": True})[0]
+        self.assertEqual(max(i["discount"] for i in got), 94)
+
+    def test_gift_boxes_are_a_source_and_the_missed_one_alerts(self):
+        src = next(s for s in flipkart.SOURCES if s["name"] == "Gift Boxes")
+        self.assertTrue(src["read_all"])
+        item = flipkart.parse_products(_wrap_slots([_rome_std_item(
+            "FGB1", "Phool Diwali Lantern Paper Gift Box", 99, 1725, 94, brand="Phool")]), cat=src["name"])[0]
+        self.assertEqual(flipkart.needed_pct(item), 70)
+        self.assertTrue(flipkart.is_deal(item))
+
     def test_smart_discount_pagination_stops_early(self):
         class FakeClient:
             def __init__(self):
