@@ -43,27 +43,36 @@ def show_list(c, label, uri, pages=3):
 
 lat, lon = fk.location()
 c = fk.FlipkartBrowserClient(lat, lon, pin=fk.pincode())
+BAD = re.compile(r"address|pincode|latitude|longitude|user|account|phone|token|seller|location|deviceId|session", re.I)
 try:
-    d = c.fetch_page(URL)
-    print("PRODUCT reply", bool(d))
-    crumbs = {}
-    WANT = re.compile(r"(breadcrumb.*(title|text|url|uri)|\.(mrp|fsp|finalPrice|value|totalDiscount|availabilityStatus|vertical|"
-                      r"category|subCategory|superCategory|categoryId|storeId|sid|stockStatus|decimalValue|discountPercentage))$", re.I)
-    SAFE = re.compile(r"address|pincode|lat|lon|user|account|phone|token|seller|location", re.I)
-    seen = set()
-    for p, v in walk(d or {}):
-        if WANT.search(p) and not SAFE.search(p.rsplit("slots", 1)[-1]) and v not in (None, "", False):
-            k = re.sub(r"\[\d+\]", "[]", p)[-70:], str(v)[:140]
-            if k not in seen and len(seen) < 90:
-                seen.add(k)
-                print("  P", *k)
-        if isinstance(v, str) and "/pr?" in v and "sid=" in v:
-            crumbs.setdefault(up.parse_qs(up.urlparse(v).query).get("sid", [""])[0], v)
-    print("SIDS", {k: re.sub(r"(pincode|pin)=\d+", "", v)[:150] for k, v in list(crumbs.items())[:15]})
-    for q in QUERIES:
-        for s in ("", "&sort=discount"):
-            show_list(c, f"search:{q}{s}", f"/search?q={up.quote(q)}&marketplace=HYPERLOCAL{s}", pages=2)
-    for sid, v in list(crumbs.items())[:6]:
-        show_list(c, f"sid:{sid}", fk._ensure_sort(f"{up.urlparse(v).path}?sid={up.quote(sid)}&marketplace=HYPERLOCAL"))
+    d = c.fetch_page(URL) or {}
+    ctx = ((d.get("RESPONSE") or {}).get("pageData") or {}).get("pageContext") or {}
+    print("CTXKEYS", sorted(ctx))
+    n = 0
+    for p, v in walk(ctx):
+        if re.search(r"pric|mrp|fsp|discount|avail|stock|categ|vertical|title|store|path|sid|service", p, re.I) and not BAD.search(p) and v not in (None, "") and n < 70:
+            n += 1
+            print("  C", p[-80:], "=", str(v)[:90])
+    out = set()
+    for p, v in walk(d):
+        if isinstance(v, str) and not BAD.search(p) and len(v) < 70 and re.search(r"\u20b9|sold out|out of stock|unavailable|% off|coming soon|notify", v, re.I) and v not in out and len(out) < 30:
+            out.add(v)
+            print("  T", v)
+    sids = {}
+    for q in ("gift box", "festive gift box", "diwali gift hamper"):
+        for sort in ("", "&sort=discount_desc", "&sort=price_asc"):
+            r = c.fetch_page(f"/search?q={up.quote(q)}&marketplace=HYPERLOCAL{sort}") or {}
+            P = fk.parse_products(r, cat="x")
+            print("SEARCH", q, sort, len(P), "has", PID in json.dumps(r), [(i["name"][:28], i["price"], i["discount"]) for i in P[:5]])
+            for m in re.finditer(r"sid=([\w%,/]+)", json.dumps(r)):
+                k = up.unquote(m.group(1))
+                if k.startswith("eat") or "g" == k[:1]:
+                    sids[k] = sids.get(k, 0) + 1
+    print("SEARCHSIDS", sorted(sids.items(), key=lambda x: -x[1])[:25])
+    ids = {}
+    for sid in ["eat", "eat,xn7", "eat,yzk", "eat,8o2", "eat,mne"] + [k for k in sids if k.count(",") + k.count("/")][:6]:
+        r = c.fetch_page(f"/hyperlocal/pr?sid={up.quote(sid)}&marketplace=HYPERLOCAL&sort=discount") or {}
+        P = fk.parse_products(r, cat="x")
+        print("SID", sid, len(P), "fgb", sum("FGB" in i["id"] for i in P), [(i["name"][:28], i["discount"]) for i in P[:3]])
 finally:
     c.close()
