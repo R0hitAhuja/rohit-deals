@@ -30,7 +30,7 @@ concurrency:
 jobs:
   scan:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 28   # the scan stops by itself before this (FK_JOB_START), so the database is always saved
     permissions:
       contents: write
     env:
@@ -50,6 +50,7 @@ jobs:
       - name: Check open hours (06:00-00:30 IST)
         id: hours
         run: |
+          echo "FK_JOB_START=$(date +%s)" >> "$GITHUB_ENV"
           hm=$((10#$(TZ=Asia/Kolkata date +%H%M)))
           if [ -n "${{ inputs.only }}" ] || [ "$hm" -ge 600 ] || [ "$hm" -lt 30 ]; then
             echo "open=true" >> "$GITHUB_OUTPUT"

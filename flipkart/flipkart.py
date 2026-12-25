@@ -35,6 +35,11 @@ DROP_AGAIN_PCT = float(os.getenv("FK_DROP_AGAIN_PCT", "5"))
 RESET_RISE_PCT = float(os.getenv("FK_RESET_RISE_PCT", "25"))
 NEAR_PCT = float(os.getenv("FK_NEAR_PCT", "15"))
 NEAR_DAYS = 30
+PARALLEL = int(os.getenv("FK_PARALLEL", "10"))  # lists read at the same time in the browser
+DEPARTMENTS_ON = os.getenv("FK_DEPARTMENTS", "true").lower() in ("true", "1", "yes")
+SCAN_MAX_S = float(os.getenv("FK_SCAN_MAX_S", "1020"))  # stop starting new pages after this long, so the database is saved
+JOB_MAX_S = float(os.getenv("FK_JOB_MAX_S", "1500"))  # the same, from the start of the GitHub job (FK_JOB_START)
+DEPT_MAX_PAGES = 400
 MAX_PRICE = float(os.getenv("FK_MAX_PRICE", "0"))
 ENABLE_PRICE_ERROR = os.getenv("FK_PRICE_ERROR_SCAN", "true").lower() in ("true", "1", "yes")
 DISCOVER_SUBS = os.getenv("FK_DISCOVER_SUBS", "true").lower() in ("true", "1", "yes")
@@ -109,7 +114,7 @@ def _pattern(key: str) -> re.Pattern:
 
 def _load_thresholds():
     cats, default, flash, trinket_max, trusted_cap = {}, 70.0, 5.0, 15.0, 70.0
-    brands, brand_caps, ex_kws, ex_brands, sources, store_tabs, trusted = {}, {}, [], [], [], [], []
+    brands, brand_caps, ex_kws, ex_brands, sources, store_tabs, trusted, departments = {}, {}, [], [], [], [], [], []
     try:
         f = json.loads((HERE / "flipkart_thresholds.json").read_text(encoding="utf-8"))
         default = float(f.get("default", 70))
@@ -121,6 +126,7 @@ def _load_thresholds():
         ex_brands = [b.strip().lower() for b in f.get("excluded_brands", []) if b.strip()]
         sources = list(f.get("sources", []))
         store_tabs = list(f.get("store_tabs", []))
+        departments = list(f.get("departments", []))
         trusted = [b.strip() for b in f.get("trusted_brands", []) if b.strip()]
         for k, v in f.get("brands", {}).items():
             if k.strip():
@@ -141,11 +147,11 @@ def _load_thresholds():
     compiled_caps = [(k, v, _pattern(k)) for k, v in brand_caps.items()]
     compiled_trusted = [(k, _pattern(k)) for k in trusted]
     return (cats, default, flash, trinket_max, trusted_cap, compiled_brands, compiled_caps,
-            compiled_trusted, ex_kws, ex_brands, sources, store_tabs)
+            compiled_trusted, ex_kws, ex_brands, sources, store_tabs, departments)
 
 
 (CAT_PCT, DEFAULT_PCT, FLASH_PRICE, TRINKET_MAX_PRICE, TRUSTED_CAP,
- _BRANDS, _CAPS, _TRUSTED, EXCLUDED_KEYWORDS, EXCLUDED_BRANDS, SOURCES, STORE_TABS) = _load_thresholds()
+ _BRANDS, _CAPS, _TRUSTED, EXCLUDED_KEYWORDS, EXCLUDED_BRANDS, SOURCES, STORE_TABS, DEPARTMENTS) = _load_thresholds()
 # Word-boundary patterns (allowing simple plurals) so "rice" doesn't match "Price" or "fresh" match "Fresheners".
 _CAT_PATTERNS = [(k, v, re.compile(rf"(?<![a-z0-9]){re.escape(k)}(?:e?s)?(?![a-z0-9])")) for k, v in CAT_PCT.items()]
 
@@ -625,7 +631,7 @@ class FlipkartClient:
                 p = up.urlparse(redir)
                 nxt = p.path + ("?" + p.query if p.query else "")
                 if nxt and nxt != clean_uri:
-                    return self.fetch_page(nxt, _depth + 1)
+                    return self.fetch_page(nxt, _depth=_depth + 1)
             return data
         return None
 
@@ -957,60 +963,106 @@ def send_telegram(text: str) -> bool:
     return False
 
 
-def fetch_source(client: FlipkartClient, src: dict, max_pages: int = MAX_PAGES) -> tuple[list[dict], list[dict], int]:
-    """Fetch one source URI with real Rome pageContext pagination (paginationContextMap + hasMorePages)
-    and smart discount_desc / price_asc early-stop. Returns (items, subcats, pages)."""
-    cat_name = src.get("name", "Category")
-    sub_name = src.get("sub", "")
-    uri = src.get("uri", "")
+def _source_steps(src: dict, max_pages: int, on_items=None):
+    """Read one list: yields (uri, page_num, pagination_ctx) for each page it wants and is sent the reply. Returns
+    (items, subcats, pages, finished). Stops early once a page is below the alert line, except "read_all" lists and devices."""
+    cat_name, sub_name, uri = src.get("name", "Category"), src.get("sub", ""), src.get("uri", "")
     is_glitch = bool(src.get("is_price_error_scan") or "price_asc" in uri)
-    bar = needed_pct({"cat": cat_name, "name": ""})
-    stop_line = bar - STOP_MARGIN
     # "read_all" in a source: no early stop. Flipkart does not return every list biggest discount first (25 Dec 2026: a
     # 94% off gift box was missed, no list the scanner read had gift boxes).
+    stop_line = needed_pct({"cat": cat_name, "name": ""}) - STOP_MARGIN
 
-    first = client.fetch_page(uri)
+    first = yield uri, 1, None
     if not first:
-        return [], [], 0
+        return [], [], 0, False
     prods = parse_products(first, cat=cat_name, sub=sub_name)
+    if on_items:
+        on_items(prods)
     subcats = extract_subcategories(first)
     seen = {p["id"] for p in prods}
-    pages_read = 1
-    page_prods = prods
+    pages_read, page_prods, repeats, finished = 1, prods, 0, True
     pdata = (first.get("RESPONSE") or {}).get("pageData") or {}
-    has_more = pdata.get("hasMorePages")
-    pctx = pdata.get("paginationContextMap")
+    has_more, pctx = pdata.get("hasMorePages"), pdata.get("paginationContextMap")
 
-    while pages_read < max_pages and page_prods and has_more is not False:
-        if len(page_prods) < 6:
+    while page_prods and has_more is not False:
+        if pages_read >= max_pages:
+            finished = False
             break
-        if is_glitch:
-            if max(p["price"] for p in page_prods) > FLASH_PRICE:
+        if not src.get("read_all"):
+            if len(page_prods) < 6:
                 break
-        elif not src.get("read_all") and not any(device_kind(p) for p in page_prods):  # devices: read to the end, their alerts don't use % off
-            if max(p["discount"] for p in page_prods) < stop_line:
-                break
-        next_page = pages_read + 1
-        try:
-            nxt = client.fetch_page(uri, page_num=next_page, pagination_ctx=pctx)
-        except TypeError:
-            # Backwards compatibility for simple fake clients in unit tests
-            nxt = client.fetch_page(build_page_uri(uri, next_page))
+            if is_glitch:
+                if max(p["price"] for p in page_prods) > FLASH_PRICE:
+                    break
+            elif not any(device_kind(p) for p in page_prods):  # devices: read to the end, their alerts don't use % off
+                if max(p["discount"] for p in page_prods) < stop_line:
+                    break
+        nxt = yield uri, pages_read + 1, pctx
         if not nxt:
+            finished = False
             break
         pages_read += 1
         got = parse_products(nxt, cat=cat_name, sub=sub_name)
         fresh = [p for p in got if p["id"] not in seen]
-        if not fresh:
+        repeats = 0 if fresh else repeats + 1
+        if not fresh and (not src.get("read_all") or repeats >= 3):
             break
-        for p in fresh:
-            seen.add(p["id"])
+        seen.update(p["id"] for p in fresh)
         prods.extend(fresh)
-        page_prods = fresh
+        if on_items:
+            on_items(fresh)
+        page_prods = got if src.get("read_all") else fresh
         pdata = (nxt.get("RESPONSE") or {}).get("pageData") or {}
         has_more = pdata.get("hasMorePages")
         pctx = pdata.get("paginationContextMap") or pctx
-    return prods, subcats, pages_read
+    return prods, subcats, pages_read, finished
+
+
+def _fetch_one(client, uri: str, page_num: int, pctx: dict | None) -> dict | None:
+    if page_num == 1:
+        return client.fetch_page(uri)
+    try:
+        return client.fetch_page(uri, page_num=page_num, pagination_ctx=pctx)
+    except TypeError:
+        # Backwards compatibility for simple fake clients in unit tests
+        return client.fetch_page(build_page_uri(uri, page_num))
+
+
+def fetch_source(client: FlipkartClient, src: dict, max_pages: int = MAX_PAGES) -> tuple[list[dict], list[dict], int]:
+    """Read one list, page after page. Returns (items, subcats, pages)."""
+    steps = _source_steps(src, max_pages)
+    want = next(steps)
+    while True:
+        try:
+            want = steps.send(_fetch_one(client, *want))
+        except StopIteration as e:
+            return e.value[:3]
+
+
+def fetch_sources(client, batch: list[dict], max_pages: int = MAX_PAGES, until: float | None = None, on_items=None):
+    """Read many lists, PARALLEL at a time, each from its first page to its end. Yields (src, items, subcats, pages,
+    finished) as each one ends. After `until` (time.time()) no new page is asked for: open lists end unfinished, and
+    lists not started yet are not yielded. on_items(items) gets each page's new products at once."""
+    many = getattr(client, "fetch_many", None) or (lambda reqs: [_fetch_one(client, *r) for r in reqs])
+    waiting, open_lists = list(batch), []  # open: [src, steps, next request]
+    while waiting or open_lists:
+        while waiting and len(open_lists) < PARALLEL:
+            src = waiting.pop(0)
+            steps = _source_steps(src, max_pages, on_items)
+            open_lists.append([src, steps, next(steps)])
+        if until is not None and time.time() >= until:
+            for src, steps, _ in open_lists:
+                steps.close()
+                yield src, [], [], 0, False
+            return
+        still = []
+        for entry, reply in zip(open_lists, many([e[2] for e in open_lists])):
+            try:
+                entry[2] = entry[1].send(reply)
+                still.append(entry)
+            except StopIteration as e:
+                yield (entry[0], *e.value)
+        open_lists = still
 
 
 _BROWSER_FETCH_JS = """
@@ -1034,6 +1086,9 @@ async ([url, bodyObj]) => {
     }
 }
 """
+
+_BROWSER_FETCH_MANY_JS = ("async ([url, bodies]) => { const one = " + _BROWSER_FETCH_JS.strip()
+                          + "; return Promise.all(bodies.map(b => one([url, b]))); }")
 
 
 class FlipkartBrowserClient:
@@ -1115,6 +1170,28 @@ class FlipkartBrowserClient:
             pass
         self._page = self._browser = self._pw = None
 
+    def fetch_many(self, reqs: list[tuple[str, int, dict | None]]) -> list[dict | None]:
+        """Several pages at once. Any that fails is asked for again on its own by fetch_page."""
+        self._ensure_browser()
+        bodies = [_make_body(sanitize_page_uri(u), self.pincode, page_num=n, pctx=ctx) for u, n, ctx in reqs]
+        self.requests += len(reqs)
+        try:
+            replies = self._page.evaluate(_BROWSER_FETCH_MANY_JS, [self._rome_url, bodies])
+        except Exception as e:
+            slog.warn("fk_batch_error", error=type(e).__name__)
+            replies = [None] * len(reqs)
+        out = []
+        for (u, n, ctx), res in zip(reqs, replies):
+            data = _usable(res)
+            if data is None:
+                status = (res or {}).get("status", 0)
+                self.throttled += status == 429 or status >= 500
+                data = self.fetch_page(u, page_num=n, pagination_ctx=ctx)
+            else:
+                self._preview_streak = 0
+            out.append(data)
+        return out
+
     def fetch_page(self, page_uri: str, page_num: int = 1, pagination_ctx: dict | None = None, _depth: int = 0) -> dict | None:
         if _depth > 3:
             return None
@@ -1162,16 +1239,48 @@ class FlipkartBrowserClient:
                 p = up.urlparse(redir)
                 nxt = p.path + ("?" + p.query if p.query else "")
                 if nxt and nxt != clean_uri:
-                    return self.fetch_page(nxt, _depth + 1)
+                    return self.fetch_page(nxt, _depth=_depth + 1)
             self._preview_streak = 0
             return data
         return None
+
+
+def _usable(res: dict | None) -> dict | None:
+    """A plain good reply from the browser, else None (then fetch_page asks again, with its retries and redirects)."""
+    if not res or not res.get("ok") or res.get("status") != 200:
+        return None
+    try:
+        data = json.loads(res.get("text") or "{}")
+    except ValueError:
+        return None
+    resp = data.get("RESPONSE") or {}
+    redir = ((resp.get("pageMeta") or {}).get("redirectionObject") or {}).get("url")
+    return data if resp.get("slots") or not redir else None
+
+
+def department_sources(db: sqlite3.Connection, only: list[str] | None = None) -> list[dict]:
+    """Flipkart's own departments, read to the end; the ones finished longest ago first, in case time runs out."""
+    row = db.execute("SELECT v FROM meta WHERE k='departments_done'").fetchone()
+    done = json.loads(row[0]) if row else {}
+    out = [{"name": d["name"], "sub": "", "sid": d["sid"], "read_all": True,
+            "uri": f"/hyperlocal/pr?sid={up.quote(d['sid'], safe='')}&marketplace=HYPERLOCAL&sort=discount"} for d in DEPARTMENTS]
+    if only:
+        out = [s for s in out if any(w.strip().lower() in s["name"].lower() for w in only if w.strip())]
+    return sorted(out, key=lambda s: done.get(s["sid"], 0))
+
+
+def scan_until(t0: float) -> float:
+    """When to stop asking for pages: SCAN_MAX_S into the scan, or JOB_MAX_S into the GitHub job if that is sooner
+    (25 Dec 2026: the machine took 10 minutes to set up, and the job was cut off before the database was saved)."""
+    start = os.getenv("FK_JOB_START", "")
+    return min(t0 + SCAN_MAX_S, float(start) + JOB_MAX_S) if start.isdigit() else t0 + SCAN_MAX_S
 
 
 def run_once(db: sqlite3.Connection, client_factory=None, send=send_telegram,
              only: list[str] | None = None, browser_client: FlipkartBrowserClient | None = None) -> dict:
     """One Flipkart Minutes pass across all 64 sources (+ discovered subcategories). Dry run never marks or seeds."""
     t0 = time.time()
+    until = scan_until(t0)
     stats = {"items": 0, "in_stock": 0, "deals": 0, "sent": 0, "silent": 0, "errors": 0,
              "categories": 0, "discovered": 0, "requests": 0, "throttled": 0, "blocked": False}
     pin = pincode()
@@ -1264,21 +1373,56 @@ def run_once(db: sqlite3.Connection, client_factory=None, send=send_telegram,
                     stats["errors"] += 1
         return cat_deals
 
+    def handle(src: dict, prods: list[dict], subs: list[dict], pages: int, collect_subs: bool) -> None:
+        stats["categories"] += 1
+        deals = process(prods)
+        db.commit()
+        slog.info("fk_category", cat=src["name"], sub=src.get("sub", ""), items=len(prods),
+                  pages=pages, deals=deals, subs_found=len(subs) if collect_subs else 0)
+        if collect_subs and DISCOVER_SUBS:
+            for sc in subs:
+                u = sanitize_page_uri(sc["uri"])
+                if u and u not in seen_uris:
+                    seen_uris.add(u)
+                    discovered_queue.append({"name": src["name"], "sub": sc["name"], "uri": u})
+
+    def process_department(items: list[dict]) -> None:
+        # A product already on record keeps its category, so its bar doesn't depend on which list showed it this time.
+        for it in items:
+            if it["id"] not in seen_ids:
+                row = db.execute("SELECT cat, sub FROM items WHERE id=?", (it["id"],)).fetchone()
+                if row and row[0]:
+                    it["cat"], it["sub"] = row[0], row[1] or ""
+        before = stats["items"]
+        process(items)
+        stats["department_only"] += stats["items"] - before
+        db.commit()
+
+    def read_departments() -> None:
+        depts = department_sources(db, only)
+        row = db.execute("SELECT v FROM meta WHERE k='departments_done'").fetchone()
+        done = json.loads(row[0]) if row else {}
+        for src, prods, _, pages, finished in fetch_sources(browser_client, depts, max_pages=DEPT_MAX_PAGES, until=until,
+                                                            on_items=process_department):
+            stats["departments"] += finished
+            if finished:
+                done[src["sid"]] = int(time.time())
+            slog.info("fk_department", dept=src["name"], sid=src["sid"], items=len(prods), pages=pages, finished=finished)
+        stats["departments_left"] = len(depts) - stats["departments"]
+        if MODE == "send":
+            db.execute("INSERT OR REPLACE INTO meta VALUES ('departments_done', ?)", (json.dumps(done),))
+
     def run_batch(batch: list[dict], collect_subs: bool) -> None:
         if browser_client is not None:
-            for src in batch:
-                prods, subs, pages = fetch_source(browser_client, src, max_pages=MAX_PAGES)
-                stats["categories"] += 1
-                deals = process(prods)
-                db.commit()
-                slog.info("fk_category", cat=src["name"], sub=src.get("sub", ""), items=len(prods),
-                          pages=pages, deals=deals, subs_found=len(subs) if collect_subs else 0)
-                if collect_subs and DISCOVER_SUBS:
-                    for sc in subs:
-                        u = sanitize_page_uri(sc["uri"])
-                        if u and u not in seen_uris:
-                            seen_uris.add(u)
-                            discovered_queue.append({"name": src["name"], "sub": sc["name"], "uri": u})
+            # Handled in the batch's order, not the order they finish: a product in two lists takes the first one's bar.
+            place, ready, turn = {id(src): i for i, src in enumerate(batch)}, {}, 0
+            for src, prods, subs, pages, _ in fetch_sources(browser_client, batch, max_pages=MAX_PAGES, until=until):
+                ready[place[id(src)]] = (src, prods, subs, pages)
+                while turn in ready:
+                    handle(*ready.pop(turn), collect_subs)
+                    turn += 1
+            for i in sorted(ready):
+                handle(*ready[i], collect_subs)
             return
 
         def worker(src: dict):
@@ -1295,19 +1439,9 @@ def run_once(db: sqlite3.Connection, client_factory=None, send=send_telegram,
             for src, prods, subs, pages, reqs, thr, err in ex.map(worker, batch):
                 stats["requests"] += reqs
                 stats["throttled"] += thr
-                stats["categories"] += 1
                 if err is not None:
                     raise err
-                deals = process(prods)
-                db.commit()
-                slog.info("fk_category", cat=src["name"], sub=src.get("sub", ""), items=len(prods),
-                          pages=pages, deals=deals, subs_found=len(subs) if collect_subs else 0)
-                if collect_subs and DISCOVER_SUBS:
-                    for sc in subs:
-                        u = sanitize_page_uri(sc["uri"])
-                        if u and u not in seen_uris:
-                            seen_uris.add(u)
-                            discovered_queue.append({"name": src["name"], "sub": sc["name"], "uri": u})
+                handle(src, prods, subs, pages, collect_subs)
 
     try:
         # 0. Discover all live categories from the 18 Minutes store tabs (Mobiles, Beauty, Pet Store, Healthcare, etc.)
@@ -1336,6 +1470,10 @@ def run_once(db: sqlite3.Connection, client_factory=None, send=send_telegram,
             stats["discovered"] = len(discovered_queue)
             slog.info("fk_discovered", subcategories=len(discovered_queue))
             run_batch(discovered_queue, collect_subs=False)
+        # 25 Dec 2026 (user: "Yes build"): about half of what the departments listed was in no list read above.
+        if browser_client is not None and DEPARTMENTS_ON and DEPARTMENTS:
+            stats.update(departments=0, departments_left=0, department_only=0)
+            read_departments()
     except Blocked as e:
         stats["blocked"] = True
         slog.error("fk_blocked", why=str(e))

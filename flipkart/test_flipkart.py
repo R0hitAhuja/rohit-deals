@@ -391,6 +391,102 @@ class RulesAndFlowTests(unittest.TestCase):
         self.assertEqual(len(prods), 12)
 
 
+class _Lists:
+    """A fake browser client: {sid or uri: [[items of page 1], [items of page 2], ...]}."""
+    def __init__(self, lists):
+        self.lists, self.asked, self.requests, self.throttled = lists, [], 0, 0
+
+    def close(self):
+        pass
+
+    def fetch_page(self, uri, page_num=1, pagination_ctx=None):
+        self.requests += 1
+        self.asked.append((uri, page_num))
+        pages = next((v for k, v in self.lists.items() if k in uri), [])
+        d = _wrap_slots(pages[page_num - 1] if page_num <= len(pages) else [])
+        d["RESPONSE"]["pageData"] = {"hasMorePages": page_num < len(pages)}
+        return d
+
+
+class DepartmentTests(unittest.TestCase):
+    def setUp(self):
+        self.db = flipkart.db_open(os.path.join(tempfile.mkdtemp(), "t.db"))
+        self.db.execute("INSERT INTO meta VALUES ('seeded','1')")
+        self.sent = []
+
+    def scan(self, client, sources=(), departments=(), mode="send", **consts):
+        with mock.patch.multiple(flipkart, MODE=mode, SOURCES=list(sources), DEPARTMENTS=list(departments),
+                                 DISCOVER_TABS=False, DISCOVER_SUBS=False, **consts):
+            return flipkart.run_once(self.db, send=lambda t: (self.sent.append(t), True)[1], browser_client=client)
+
+    @staticmethod
+    def page(tag, disc, n=8):
+        return [_rome_std_item(f"{tag}{i}", f"Thing {tag}{i}", 100, 1000, disc) for i in range(n)]
+
+    def test_deal_on_a_late_page_is_found(self):
+        c = _Lists({"sid=aaa": [self.page("A", 5), self.page("B", 5), self.page("C", 94, 1)]})
+        st = self.scan(c, departments=[{"name": "Stationery Dept", "sid": "aaa"}])
+        self.assertEqual((st["items"], st["departments"], st["departments_left"], len(self.sent)), (17, 1, 0, 1))
+
+    def test_known_product_keeps_its_category_and_new_ones_get_the_department(self):
+        self.db.execute("INSERT INTO items (id,name,cat,sub,price,mrp,pct,in_stock,first_seen,last_seen) "
+                        "VALUES ('pid_K0','K','Home','x',100,1000,10,1,1,1)")
+        c = _Lists({"sid=aaa": [self.page("K", 85, 1) + self.page("N", 85, 1)]})
+        self.scan(c, departments=[{"name": "Snack Dept", "sid": "aaa"}])
+        self.assertEqual(self.db.execute("SELECT id, cat FROM items ORDER BY id").fetchall(),
+                         [("pid_K0", "Home"), ("pid_N0", "Snack Dept")])
+        self.assertEqual(len(self.sent), 1)  # Home needs 90, the default 70
+
+    def test_product_in_two_lists_takes_the_first_lists_bar(self):
+        same = self.page("S", 85, 1)
+        # the first list has more pages, so it finishes last
+        c = _Lists({"/one": [self.page("A", 95), same], "/two": [same]})
+        self.scan(c, sources=[{"name": "Home", "uri": "/one", "read_all": True}, {"name": "Snack", "uri": "/two"}])
+        self.assertEqual(self.db.execute("SELECT cat FROM items WHERE id='pid_S0'").fetchone()[0], "Home")
+
+    def test_out_of_time_keeps_what_was_read_and_starts_with_the_rest_next_time(self):
+        depts = [{"name": "One", "sid": "aaa"}, {"name": "Two", "sid": "bbb"}]
+        c = _Lists({"sid=aaa": [self.page("A", 94, 1)], "sid=bbb": [self.page(f"B{i}", 5) for i in range(50)]})
+        now = [1000.0]
+        real = c.fetch_page
+
+        def slow(*a, **k):
+            now[0] += 100
+            return real(*a, **k)
+        c.fetch_page = slow
+        with mock.patch.object(flipkart.time, "time", lambda: now[0]):
+            st = self.scan(c, departments=depts)
+        self.assertEqual((st["departments"], st["departments_left"], len(self.sent)), (1, 1, 1))
+        self.assertGreater(st["items"], 8)
+        self.assertEqual([s["sid"] for s in self.sources(depts)], ["bbb", "aaa"])
+
+    def sources(self, depts):
+        with mock.patch.object(flipkart, "DEPARTMENTS", depts):
+            return flipkart.department_sources(self.db)
+
+    def test_time_limit_counts_from_the_job_start(self):
+        with mock.patch.dict(os.environ, {"FK_JOB_START": ""}):
+            self.assertEqual(flipkart.scan_until(5000), 5000 + flipkart.SCAN_MAX_S)
+        with mock.patch.dict(os.environ, {"FK_JOB_START": "4200"}):  # 800 s of setup
+            self.assertEqual(flipkart.scan_until(5000), 4200 + flipkart.JOB_MAX_S)
+
+    def test_a_failed_page_in_a_batch_is_asked_for_again(self):
+        import json
+        c = flipkart.FlipkartBrowserClient("1", "2")
+        good = {"ok": True, "status": 200, "text": json.dumps(_wrap_slots([_rome_std_item("P1")]))}
+        c._page = mock.Mock(evaluate=lambda js, a: [good, {"ok": True, "status": 429, "text": ""}]
+                            if "Promise.all" in js else good)
+        c.sleep = lambda s: None
+        got = c.fetch_many([("/a", 1, None), ("/b", 2, {"x": 1})])
+        self.assertEqual([len(flipkart.parse_products(d)) for d in got], [1, 1])
+        self.assertEqual((c.requests, c.throttled), (3, 1))
+
+    def test_every_department_is_listed_once(self):
+        sids = [d["sid"] for d in flipkart.DEPARTMENTS]
+        self.assertGreater(len(sids), 25)
+        self.assertEqual(len(sids), len(set(sids)))
+
+
 class DeviceTests(unittest.TestCase):
     def setUp(self):
         self.db = flipkart.db_open(os.path.join(tempfile.mkdtemp(), "t.db"))
