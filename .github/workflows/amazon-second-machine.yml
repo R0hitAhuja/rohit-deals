@@ -1,6 +1,6 @@
 # Started by an Amazon Now scan when Amazon answers it with 503s or blank lists: asks for the same lists from another
 # machine, to tell a per-machine limit from a problem at Amazon or with the account (amazon/second_machine.py).
-# Two or three read-only requests, no alerts. Repo variable AZ_SECOND_MACHINE = off stops it.
+# It asks with the plain client and with real Chrome. A few read-only requests, no alerts. Repo variable AZ_SECOND_MACHINE = off stops it.
 name: Amazon second machine check
 
 on:
@@ -10,6 +10,8 @@ on:
         description: "Up to two category ids that came back blank"
         type: string
         default: ""
+  push:
+    branches: [amazon-second-machine]
 
 permissions:
   contents: read

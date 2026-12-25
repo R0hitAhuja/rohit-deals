@@ -425,7 +425,7 @@ check("a bot check stops after 3", home([page(200, "captcha")] * 3), ("blocked",
 
 print("\n== second machine")
 import second_machine as sm
-def second(home_page, lists, nodes):
+def second(home_page, lists, nodes, chrome=(200, 0)):
     st, asked, it = a.AmazonNow(cookie="session-id=1"), [], iter([home_page, *lists])
     def get(url, params=None, **k):
         asked.append((params or {}).get("nodeId", "home"))
@@ -433,17 +433,25 @@ def second(home_page, lists, nodes):
         if r is None:
             raise a.httpx.ConnectError("x")
         return r
+    def in_chrome(store, ns, brand):
+        if chrome is None:
+            raise RuntimeError("no chrome")
+        asked.append("chrome")
+        return [chrome] * len(ns)
     st._slot, st._get = (lambda: None), get
-    return sm.check(st, nodes), asked
+    return sm.check(st, nodes, in_chrome), asked
 def listing(n):
-    return types.SimpleNamespace(status_code=200, text="", json=lambda: {"data": {"x": n}})
-real_products, a._products = a._products, lambda d: [1] * d.get("x", 0)
-check("products there: per machine", second(GOOD, [listing(5), listing(9)], ["1", "2", "3"]), ("fine here", ["home", "1", "2"]))
-check("503 there too", second(GOOD, [page(503, ""), listing(0)], ["1", "2"]), ("unwell here too", ["home", "1", "2"]))
+    return page(200, '{"data": {"widgets": [{"data": {"products": [%s]}}]}}' % ",".join(["{}"] * n))
+BUSY = page(503, "")
+check("products there: per machine", second(GOOD, [listing(5)] * 4, ["1", "2", "3"], (200, 5)),
+      ("fine here", ["home", "1", "2", "chrome", "1", "2"]))
+check("503 and blank there too, Chrome as well", second(GOOD, [BUSY, listing(0), BUSY, BUSY], ["1", "2"])[0], "unwell here too")
+check("only Chrome gets products", second(GOOD, [BUSY, BUSY], ["1"], (200, 5))[0], "only chrome works")
+check("Amazon recovered while asking", second(GOOD, [BUSY, listing(5)], ["1"], (200, 5))[0], "recovered meanwhile")
+check("Chrome not starting is not an answer about Amazon", second(GOOD, [listing(5)] * 2, ["1"], None)[0], "fine here")
 check("home page 503 asks nothing more", second(page(503, "busy"), [], ["1"]), ("unwell here too", ["home"]))
 check("no answer", second(None, [], ["1"]), ("unwell here too", ["home"]))
-check("no blank list named: one top list", second(GOOD, [listing(5)], [])[1], ["home", a.SEED_NODES[0]])
-a._products = real_products
+check("no blank list named: one top list", second(GOOD, [listing(5)] * 2, [])[1], ["home", a.SEED_NODES[0], "chrome", a.SEED_NODES[0]])
 started = []
 a.BAD_PATCH[0] = started.append
 home([page(503, "busy")] * 6)
