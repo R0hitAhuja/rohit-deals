@@ -13,8 +13,8 @@ One pass, with a signed-in session (AZ_COOKIE, saved by amazon_login.py):
 
 18 Dec 2026 coverage test (509 category ids, 9,655 products): the category pages held every product Amazon search
 found in 132 keyword checks but 436 that sit in no category (pooja items, hampers...), then left out at the user's
-wish. 25 Dec 2026, at the user's request: read_extra now reads the home page's store pages and searches a list of
-words (amazon_searches.json) after the categories. Pages: a category ends at its first empty page (30 sampled:
+wish. 25 Dec 2026, at the user's request: read_extra now reads the home page's store pages after the categories
+(searches for 156 words ran for a few hours that day; the user had them removed). Pages: a category ends at its first empty page (30 sampled:
 never a product after one); offsets 8-20 of the 6 largest were always empty.
 
 Requests are spread evenly (AZ_RPS a second, AZ_WORKERS in flight); a throttle pauses every worker. The user asked
@@ -449,22 +449,6 @@ class AmazonNow:
                 break
         return list(got.values())
 
-    def search(self, word: str, until: float = float("inf")) -> list[dict]:
-        """The products Amazon Now's own search finds for `word`, SEARCH_PAGES pages at most."""
-        got: dict[str, dict] = {}
-        off = 0
-        for _ in range(SEARCH_PAGES):
-            d = self.get_json("/tez/browse/searchByKeyword", {"keyword": word, "brandId": self.brand_id, "offset": off})
-            r = d.get("searchResponse") or {}
-            page = [p for p in r.get("products") or [] if p.get("asin")]
-            for p in page:
-                got.setdefault(p["asin"], p)
-            m = r.get("metadata") or {}
-            if not page or not m.get("hasMoreResults") or time.time() > until:
-                break
-            off = max(off + 1, m.get("nextOffset") or 0)
-        return list(got.values())
-
 
 def db_open(path: str = DB_PATH) -> sqlite3.Connection:
     Path(path).parent.mkdir(parents=True, exist_ok=True)
@@ -478,7 +462,7 @@ def db_open(path: str = DB_PATH) -> sqlite3.Connection:
     for col, kind in (("low_price", "REAL"), ("low_ts", "REAL"), ("scans", "INTEGER DEFAULT 0")):
         if col not in have:  # price history, added 18 Dec 2026 to databases made before it
             db.execute(f"ALTER TABLE items ADD COLUMN {col} {kind}")
-    db.execute("CREATE TABLE IF NOT EXISTS extra_ids (id TEXT PRIMARY KEY)")  # found on a store page or by a search
+    db.execute("CREATE TABLE IF NOT EXISTS extra_ids (id TEXT PRIMARY KEY)")  # found only on a store page
     db.execute("CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT)")
     # as Instamart's (instamart.py): one row per stretch at the same in-stock price, not one per scan, so ~5,000
     # in-stock products x 48 scans a day stays small
@@ -752,16 +736,14 @@ def send_telegram(text: str) -> bool:
 
 LAST_PROGRESS = [time.time()]
 
-# ---- products that sit in no category list: the home page's store pages and searches (25 Dec 2026) ----
+# ---- products that sit in no category list: the home page's store pages (25 Dec 2026) ----
 # A test of 477 searches found 682 buyable products the scanner had never seen, 84 of them deals. About 90 were on
 # store pages the home page links to (Christmas Store: 74 of 295), whose own route returns more than the category
 # route does; the rest only in search. User: "yes, build both the store pages and searches ... Or also set a higher
-# bar for Christmas and decor items".
+# bar for Christmas and decor items", then, the same day: "Remove extra manual searchs from Amazon now".
 EXTRA_ON = os.getenv("AZ_EXTRA", "true").lower() in ("true", "1", "yes")
 EXTRA_MAX_S = float(os.getenv("AZ_EXTRA_MAX_S", "360"))
-EXTRA_KEEP_S = 3 * 3600  # a product found this way counts as gone only after this long unseen (a word runs hourly)
-SEARCH_PAGES = 8
-SEARCH_PARTS = 2  # a scan searches 1/SEARCH_PARTS of the words, the next scan the next part
+EXTRA_KEEP_S = 3 * 3600  # a product found this way counts as gone only after this long unseen
 STORE_LINK_RE = re.compile(r"/browse/explore/collection/?\?([^\"\\ <>]+)")
 FESTIVE_RE = re.compile(r"\b(christmas|x-?mas|santa|reindeer|snow(?:man|flake)?|jingle|baubles?|ornaments?|wreath|"
                         r"tree topper|decorations?|decorative|d[eé]cor|garland|showpiece|idol|figurine|balloons?)\b", re.I)
@@ -776,17 +758,6 @@ GROUP_CATEGORY = {
     "sports": "Sports Zone", "home_improvement": "Hardware & Electricals",
 }
 FOOD = "Grocery (search)"
-
-
-def _load_searches() -> list[str]:
-    try:
-        return json.loads((Path(__file__).resolve().parent / "amazon_searches.json").read_text(encoding="utf-8"))["words"]
-    except (OSError, ValueError, KeyError):
-        slog.warn("az_searches_missing", why="no searches this scan")
-        return []
-
-
-SEARCHES = _load_searches()
 
 
 def store_links(text: str) -> dict[str, str]:
@@ -814,29 +785,24 @@ def _asin_dicts(o, out: dict) -> dict:
 
 
 def extra_category(p: dict) -> str:
-    """The category whose bar a product found only on a store page or by a search takes. Christmas and decor items
+    """The category whose bar a product found only on a store page takes. Christmas and decor items
     need the festive bar, whatever group Amazon files them in, except food."""
     group = ((p.get("productCategory") or {}).get("websiteDisplayGroup") or "").replace("_display_on_website", "")
     cat = GROUP_CATEGORY.get(group, "Home Lifestyle")
     return "Christmas & Decor" if cat != FOOD and FESTIVE_RE.search(p.get("title") or "") else cat
 
 
-def read_extra(store, part: int, until: float, on_products) -> dict:
-    """Read the store pages, then this scan's share of the searches. on_products(products, where) runs in this thread
-    after each. Whatever goes wrong, the category scan's results stand: it reports, and never raises."""
-    st = {"store_pages": 0, "searches": 0, "extra_skipped": 0}
-    jobs = [("store", n, t) for n, t in getattr(store, "stores", {}).items()]
-    jobs += [("search", w, "Search: " + w) for w in SEARCHES[part % SEARCH_PARTS::SEARCH_PARTS]]
+def read_extra(store, until: float, on_products) -> dict:
+    """Read the store pages. on_products(products, where) runs in this thread after each. Whatever goes wrong, the category scan's results stand: it reports, and never raises."""
+    st = {"store_pages": 0, "extra_skipped": 0}
 
-    def read(job):
-        if time.time() > until:
-            return None
-        return store.read_store(job[1], until) if job[0] == "store" else store.search(job[1], until)
+    def read(node):
+        return None if time.time() > until else store.read_store(node, until)
 
     with ThreadPoolExecutor(WORKERS) as ex:
-        pending = {ex.submit(read, j): j for j in jobs}
+        pending = {ex.submit(read, n): t for n, t in getattr(store, "stores", {}).items()}
         for f in as_completed(pending):
-            kind, _, where = pending[f]
+            where = pending[f]
             LAST_PROGRESS[0] = time.time()
             if f.cancelled():
                 st["extra_skipped"] += 1
@@ -845,14 +811,14 @@ def read_extra(store, part: int, until: float, on_products) -> dict:
                 prods = f.result()
             except Exception as e:
                 st["extra_skipped"] += 1
-                slog.warn("az_extra_failed", kind=kind, where=where, error=f"{type(e).__name__}: {str(e)[:100]}")
+                slog.warn("az_extra_failed", where=where, error=f"{type(e).__name__}: {str(e)[:100]}")
                 if isinstance(e, Blocked):
                     until = 0.0  # Amazon wants a rest: the jobs not started yet return at once
                 continue
             if prods is None:
                 st["extra_skipped"] += 1
                 continue
-            st["store_pages" if kind == "store" else "searches"] += 1
+            st["store_pages"] += 1
             on_products(prods, where)
     return st
 
@@ -1231,8 +1197,7 @@ def run_once(db: sqlite3.Connection, store: AmazonNow | None = None, send=send_t
         update_history(db, item, now)
     if EXTRA_ON and not only and not silent and stats["items"] and not cst["blocked"] and not cst.get("incomplete"):
         db.commit()
-        row = db.execute("SELECT v FROM meta WHERE k='search_part'").fetchone()
-        part, extra = int(row[0]) if row else 0, set()
+        extra: set[str] = set()
 
         def on_products(prods, where) -> None:
             at = time.time()
@@ -1254,9 +1219,8 @@ def run_once(db: sqlite3.Connection, store: AmazonNow | None = None, send=send_t
             db.commit()
 
         t1 = time.time()
-        stats.update(read_extra(store, part, min(t1 + EXTRA_MAX_S, until - 60 if until else float("inf")), on_products))
+        stats.update(read_extra(store, min(t1 + EXTRA_MAX_S, until - 60 if until else float("inf")), on_products))
         stats["extra_items"], stats["extra_s"] = len(extra), round(time.time() - t1)
-        db.execute("INSERT OR REPLACE INTO meta VALUES ('search_part', ?)", (str((part + 1) % SEARCH_PARTS),))
     prune_history(db, now)
     db.execute("DELETE FROM near_miss WHERE last_ts < ?", (now - NEAR_DAYS * 86400,))
     db.commit()
@@ -1277,7 +1241,7 @@ def run_once(db: sqlite3.Connection, store: AmazonNow | None = None, send=send_t
     if whole and not stats.get("lists_short"):
         # a product no longer listed anywhere can't be bought: it stops counting as in stock (19 Dec 2026 audit:
         # 137 unlisted products were still marked in stock)
-        # (one found on a store page or by a search is not looked for in every scan: see EXTRA_KEEP_S)
+        # (one found only on a store page gets longer, as a store page can be missed: see EXTRA_KEEP_S)
         gone = db.execute("UPDATE items SET in_stock=0 WHERE last_seen < ? AND in_stock=1 AND (last_seen < ? OR id NOT IN "
                           "(SELECT id FROM extra_ids))", (t0, t0 - EXTRA_KEEP_S)).rowcount
         db.commit()
