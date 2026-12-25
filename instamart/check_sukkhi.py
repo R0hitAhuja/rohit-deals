@@ -29,32 +29,30 @@ def tell(tag, d):
     g = items(d); new = {k: i for k, i in g.items() if k not in known and i["pid"] not in pids}
     print("GOT", tag, "products", len(g), "never seen", len(new), "in stock", sum(i["in"] for i in new.values()), "| new >=70:", [(i["name"][:44], i["price"], i["mrp"], i["pct"]) for i in sorted(new.values(), key=lambda i: -i["pct"]) if i["in"] and i["pct"] >= 70][:12])
     return g
-# 1. every category the footer and the home page know
-foot = im.footer_categories(c.call("GET", f"{im.ORIGIN}/api/instamart/im-footer") or {}); print("FOOTER", foot)
-def visit(url, wait=6000):
-    seen.clear()
-    try: page.goto(url, wait_until="domcontentloaded", timeout=30000); page.wait_for_timeout(wait)
-    except Exception as e: print("VISITERR", type(e).__name__)
-    st = page.evaluate("() => { try { return JSON.stringify(window.___INITIAL_STATE___ || null) } catch(e) { return null } }")
-    docs = [json.loads(st)] if st and st != "null" else []
-    for u, m, b, full, d in seen: print("  XHR", m, safe(full)[:330], "BODY", safe(b)[:300]); docs.append(d)
-    return docs
-def colls(docs):
-    t = up.unquote(json.dumps(docs)); return set(re.findall(r"(?:collection-listing|collection_listing|category-listing|campaign-collection)[^\"\\ ]{0,260}", t))
-home = visit(im.ORIGIN + "/", 8000); links = colls(home); print("HOMELINKS", len(links)); [print("LINK", safe(l)[:240]) for l in sorted(links)[:60]]
-if home: tell("home", home)
-# 2. the brand collection
-for path in ("/collection-listing?collectionId=428607&custom_back=true&brand=SUKKHI", "/instamart/collection-listing?collectionId=428607&custom_back=true&brand=SUKKHI"):
-    docs = visit(im.ORIGIN + path); g = tell("page " + path, docs); print("NAMES", [(i["name"][:40], i["pct"], i["in"]) for i in list(g.values())[:12]]); print("TEXT", safe(page.evaluate("() => document.body.innerText.slice(0,300)")).replace("\n", " | "))
+scripts = set()
+page.on("request", lambda r: scripts.add(r.url) if r.url.split("?")[0].endswith(".js") else None)
+page.goto(im.ORIGIN + "/", wait_until="domcontentloaded"); page.wait_for_timeout(5000)
+page.goto(im.ORIGIN + "/collection-listing?collectionId=428607&custom_back=true&brand=SUKKHI", wait_until="domcontentloaded"); page.wait_for_timeout(5000)
+print("JS", len(scripts)); paths = set(); code = []
+for u in scripts:
+    try: t = page.context.request.get(u, timeout=20000).text()
+    except Exception as e: print("JSERR", type(e).__name__); continue
+    paths |= set(re.findall(r"/?api/instamart/[A-Za-z0-9/_-]+", t)) | set(re.findall(r"[\"'`](/instamart/[A-Za-z0-9/_-]+|/[a-z-]*(?:collection|campaign|search)[A-Za-z0-9/_-]*)[\"'`]", t))
+    for w in (r"collection-listing", r"collectionId", r"search/v2", r"campaign-collection"):
+        for m in list(re.finditer(w, t))[:4]: code.append((w, t[max(0, m.start()-330):m.end()+330].replace("\n", " ")))
+print("PATHS", sorted(paths))
+done = set()
+for w, x in code:
+    if x[200:400] not in done: done.add(x[200:400]); print("CODE", w, safe(x))
 page.goto(im.ORIGIN, wait_until="domcontentloaded"); page.wait_for_timeout(3000)
-for m, path, body in (("GET", f"/api/instamart/collection-listing?collectionId=428607&brand=SUKKHI&offset=0&{q}", None), ("GET", f"/api/instamart/collection-listing/v2?collectionId=428607&brand=SUKKHI&offset=0&{q}", None),
-        ("GET", f"/api/instamart/collection?collectionId=428607&brand=SUKKHI&offset=0&{q}", None), ("POST", f"/api/instamart/collection-listing?collectionId=428607&brand=SUKKHI&offset=0&{q}", {}),
-        ("GET", f"/api/instamart/collection-listing?collectionId=428607&offset=0&{q}", None)):
-    d = c.call(m, im.ORIGIN + path, body); print("API", m, path.split("?")[0], "brand" in path, "reply", bool(d), list(d)[:6] if isinstance(d, dict) else "")
-    if d: tell("api", d); print("NEXT", im.next_page(d), safe(json.dumps(d))[:300])
-# 3. guesses for the gifts section
-for name in ("Gifting", "Gifts", "Gift Store", "Gifts For Her", "Jewellery", "Jewelry Sets", "Fashion Jewellery"):
-    for tt in ("IM Meatsy", "taxonomy 10"):
-        d = c.call("GET", f"{im.ORIGIN}/api/instamart/category-listing/v2?categoryName={up.quote(name)}&taxonomyType={up.quote(tt)}&offset=0&{q}")
-        subs = im.subcategories(d) if d else []; print("CAT", name, tt, [n for _, n in subs][:25])
+off = 0; allg = {}
+for n in range(8):
+    d = c.call("GET", f"{im.ORIGIN}/api/instamart/home/v2?offset={off}&{q}&clientId=INSTAMART-APP")
+    if not d: print("HOME none"); break
+    t = up.unquote(json.dumps(d)); g = tell(f"home {off}", d); allg.update(g)
+    print("HLINKS", sorted({safe(x)[:200] for x in re.findall(r"(?:collection|listing|campaign|category)[a-z_-]*\?[^\"\\ ]{5,220}", t)})[:45])
+    print("HNEXT", safe(json.dumps((d.get("data") or {}).get("pageOffset")))[:200])
+    nx = im.next_page(d)
+    if not nx or nx[0] == off: break
+    off = nx[0]
 print("STATS", c.stats); c.close()
