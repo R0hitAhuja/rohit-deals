@@ -11,7 +11,7 @@ jobs:
     timeout-minutes: 12
     strategy:
       fail-fast: false
-      matrix: {worker: [lifestyle, fresh, munchies]}
+      matrix: {worker: [lifestyle, munchies], browser: [builtin, installed]}
     env:
       TZ: Asia/Kolkata
       WORKER: ${{ matrix.worker }}
@@ -30,6 +30,8 @@ jobs:
       - uses: actions/setup-python@v5
         with: {python-version: "3.12", cache: pip}
       - run: pip install -q -r requirements.txt
-      - run: google-chrome --version || python -m playwright install chromium --with-deps
+      - run: python -m playwright install chromium --with-deps > /dev/null
+      - if: matrix.browser == 'installed'
+        run: sed -i 's/channel="chrome", //' instamart/instamart.py && ! grep -q 'channel="chrome"' instamart/instamart.py
       - run: mkdir -p data && gh release download db-backup -p instamart.db -D data -R ${{ github.repository }}
       - run: python -u instamart/scan.py ${{ matrix.worker }}
