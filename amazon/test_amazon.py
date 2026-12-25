@@ -405,5 +405,23 @@ print("\n== cookies")
 s = a.AmazonNow(cookie='session-id=1; x-acbin="ab@c"; at-acbin=Atza|x=y')
 check("cookie parsing keeps quotes and '=' in values", s.jar, {"session-id": "1", "x-acbin": '"ab@c"', "at-acbin": "Atza|x=y"})
 
+print("\n== home page retries")
+import types
+def home(replies):
+    st, slept, it = a.AmazonNow(cookie="session-id=1"), [], iter(replies)
+    st._slot, st._get = (lambda: None), (lambda *x, **k: next(it))
+    real, a.time = a.time, types.SimpleNamespace(time=time.time, sleep=slept.append)
+    try:
+        return st.find_store(), slept
+    except a.Blocked:
+        return "blocked", slept
+    finally:
+        a.time = real
+page = lambda code, text: types.SimpleNamespace(status_code=code, text=text, url="https://x/")
+GOOD = page(200, '?qcbrand=ABC123xyz0"')
+check("a few minutes of 503 do not lose the scan", home([page(503, "busy")] * 4 + [GOOD]), ("ABC123xyz0", [10, 30, 60, 120]))
+check("503 all along gives up", home([page(503, "busy")] * 6), ("blocked", [10, 30, 60, 120, 120]))
+check("a bot check stops after 3", home([page(200, "captcha")] * 3), ("blocked", [10, 30]))
+
 print("\nFAILED:", FAIL or "none")
 sys.exit(1 if FAIL else 0)

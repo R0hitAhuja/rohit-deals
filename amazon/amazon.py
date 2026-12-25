@@ -369,8 +369,10 @@ class AmazonNow:
 
     def find_store(self) -> str:
         """The brandId of the dark store serving this session's address, from the Amazon Now home page. 18 Dec 2026:
-        one bad answer at 11 PM stopped a whole run though the same cookie still worked, so it tries 3 times."""
-        for attempt, wait_s in enumerate((10, 30, None), 1):
+        one bad answer at 11 PM stopped a whole run though the same cookie still worked, so it tries 3 times.
+        25 Dec 2026: Amazon answered 503 for over 40 s at 2:30 PM and that scan was lost, so a server error or no answer
+        is tried for about 6 minutes; a sign-in page or bot check still stops after 3 (waiting does not help)."""
+        for attempt, wait_s in enumerate((10, 30, 60, 120, 120, None), 1):
             self._slot()
             try:
                 r = self._get(ORIGIN + "/tez/browse/home", follow_redirects=True)
@@ -386,8 +388,9 @@ class AmazonNow:
                         else "no store")
                 status = r.status_code
             slog.warn("az_home_retry", attempt=attempt, status=status, page=page)
-            if wait_s is None:
-                raise Blocked(f"{page} on the home page 3 times (http {status}; signed out, bot check, or Amazon Now "
+            LAST_PROGRESS[0] = time.time()
+            if wait_s is None or (attempt >= 3 and 0 < status < 500):
+                raise Blocked(f"{page} on the home page {attempt} times (http {status}; signed out, bot check, or Amazon Now "
                               "does not deliver here)")
             time.sleep(wait_s)
         self.brand_id = max(set(ids), key=ids.count)
