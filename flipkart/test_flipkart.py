@@ -481,6 +481,15 @@ class DepartmentTests(unittest.TestCase):
         self.assertEqual([len(flipkart.parse_products(d)) for d in got], [1, 1])
         self.assertEqual((c.requests, c.throttled), (3, 1))
 
+    def test_gift_box_needs_70_in_any_department(self):
+        box = {"id": "pid_FGBHQZXM8TZ6BW4M", "name": "Phool Loaded Diwali Delights Paper Gift Box", "brand": "Phool",
+               "price": 59, "mrp": 435, "discount": 86}
+        for cat in ("Mixed: All", "Party & Festive", "Gift Boxes", "Home Decor"):
+            self.assertEqual(flipkart.needed_rule({**box, "cat": cat}), (70, "gift_box"))
+            self.assertTrue(flipkart.is_deal({**box, "cat": cat}))
+            self.assertFalse(flipkart.is_deal({**box, "cat": cat, "discount": 69}))
+        self.assertEqual(flipkart.needed_pct({**box, "id": "pid_XYZ1", "cat": "Mixed: All"}), 90)
+
     def test_every_department_is_listed_once(self):
         sids = [d["sid"] for d in flipkart.DEPARTMENTS]
         self.assertGreater(len(sids), 25)

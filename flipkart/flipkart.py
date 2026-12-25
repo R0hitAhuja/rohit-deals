@@ -703,6 +703,9 @@ def is_trusted_brand(item: dict) -> bool:
     return any(_brand_hit(key, pat, brand, name) for key, pat in _TRUSTED)
 
 
+GIFT_BOX_PCT = 70  # 25 Dec 2026 (user): every gift box, whichever department lists it (pid_FGB...)
+
+
 def needed_rule(item: dict) -> tuple[float, str]:
     cat = (item.get("cat") or "").strip().lower()
     need, rule = DEFAULT_PCT, "default"
@@ -713,6 +716,8 @@ def needed_rule(item: dict) -> tuple[float, str]:
             if pat.search(cat):
                 if need == DEFAULT_PCT or v > need:
                     need, rule = v, f"cat:{k}"
+    if str(item.get("id") or "").startswith("pid_FGB"):
+        need, rule = GIFT_BOX_PCT, "gift_box"
     b = brand_threshold(item)
     if b and b[1] >= need:
         need, rule = b[1], f"brand:{b[0]}"
