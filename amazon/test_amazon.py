@@ -387,6 +387,16 @@ a.SEARCHES = []
 check("store links: read from escaped text, terms page left out", a.store_links(
       'x"/tez/browse/explore/collection?qcbrand=B\\u0026nodeId=224636053031\\u0026title=Christmas%20Store" '
       '"/tez/browse/explore/collection?nodeId=211377129031&amp;title=Terms+and+Conditions"'), {"224636053031": "Christmas Store"})
+real = a.AmazonNow(cookie="x=1"); real.brand_id = "B"; calls = []
+def fake_json(path, params):
+    calls.append((path.rsplit("/", 1)[1], params["offset"]))
+    if path.endswith("merch"):
+        return {"widgets": [{"data": {"products": [P(f"M{params['offset']}{i}", "Thing", 1, 2) for i in range(3)]}}]} if params["offset"] < 2 else {}
+    return {"searchResponse": {"products": [P(f"Q{params['offset']}", "Thing", 1, 2)],
+                               "metadata": {"hasMoreResults": params["offset"] < 2, "nextOffset": params["offset"] + 1}}}
+real.get_json = fake_json
+check("a store page is read to its end", (len(real.read_store("1")), calls), (6, [("merch", 0), ("merch", 1), ("merch", 2)])); calls.clear()
+check("a search is read to its end", (len(real.search("x")), len(calls)), (3, 3))
 check("every group's category has a bar", [c for c in set(a.GROUP_CATEGORY.values()) if a._norm(c) not in a.CAT_PCT], [])
 check("christmas & decor needs 90", a.CAT_PCT["christmas & decor"], 90.0)
 check("searches: no doubles", (len(WORDS) > 100, len(WORDS) - len(set(WORDS))), (True, 0))

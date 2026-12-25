@@ -432,6 +432,34 @@ class AmazonNow:
                 return prods, tree, False
         return prods, tree, True
 
+    def read_store(self, node: str, until: float = float("inf")) -> list[dict]:
+        """Every product of a store page (its own route, /tez/browse/merch: more products than the category route)."""
+        got: dict[str, dict] = {}
+        for off in range(PAGE_CAP):
+            page = _asin_dicts(self.get_json("/tez/browse/merch", {"nodeId": node, "brandId": self.brand_id,
+                                                                   "offset": off}), {})
+            fresh = {a: p for a, p in page.items() if a not in got}
+            got.update(fresh)
+            if not fresh or time.time() > until:
+                break
+        return list(got.values())
+
+    def search(self, word: str, until: float = float("inf")) -> list[dict]:
+        """The products Amazon Now's own search finds for `word`, SEARCH_PAGES pages at most."""
+        got: dict[str, dict] = {}
+        off = 0
+        for _ in range(SEARCH_PAGES):
+            d = self.get_json("/tez/browse/searchByKeyword", {"keyword": word, "brandId": self.brand_id, "offset": off})
+            r = d.get("searchResponse") or {}
+            page = [p for p in r.get("products") or [] if p.get("asin")]
+            for p in page:
+                got.setdefault(p["asin"], p)
+            m = r.get("metadata") or {}
+            if not page or not m.get("hasMoreResults") or time.time() > until:
+                break
+            off = max(off + 1, m.get("nextOffset") or 0)
+        return list(got.values())
+
 
 def db_open(path: str = DB_PATH) -> sqlite3.Connection:
     Path(path).parent.mkdir(parents=True, exist_ok=True)
@@ -715,35 +743,6 @@ def send_telegram(text: str) -> bool:
         if attempt == 0:
             time.sleep(5)
     return False
-
-
-    def read_store(self, node: str, until: float = float("inf")) -> list[dict]:
-        """Every product of a store page (its own route, /tez/browse/merch: more products than the category route)."""
-        got: dict[str, dict] = {}
-        for off in range(PAGE_CAP):
-            page = _asin_dicts(self.get_json("/tez/browse/merch", {"nodeId": node, "brandId": self.brand_id,
-                                                                   "offset": off}), {})
-            fresh = {a: p for a, p in page.items() if a not in got}
-            got.update(fresh)
-            if not fresh or time.time() > until:
-                break
-        return list(got.values())
-
-    def search(self, word: str, until: float = float("inf")) -> list[dict]:
-        """The products Amazon Now's own search finds for `word`, SEARCH_PAGES pages at most."""
-        got: dict[str, dict] = {}
-        off = 0
-        for _ in range(SEARCH_PAGES):
-            d = self.get_json("/tez/browse/searchByKeyword", {"keyword": word, "brandId": self.brand_id, "offset": off})
-            r = d.get("searchResponse") or {}
-            page = [p for p in r.get("products") or [] if p.get("asin")]
-            for p in page:
-                got.setdefault(p["asin"], p)
-            m = r.get("metadata") or {}
-            if not page or not m.get("hasMoreResults") or time.time() > until:
-                break
-            off = max(off + 1, m.get("nextOffset") or 0)
-        return list(got.values())
 
 
 LAST_PROGRESS = [time.time()]
