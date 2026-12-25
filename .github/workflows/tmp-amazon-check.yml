@@ -12,7 +12,7 @@ jobs:
       TZ: Asia/Kolkata
       AZ_COOKIE: ${{ secrets.AZ_COOKIE }}
       AZ_MODE: log
-      AZ_RPS: "1.5"
+      AZ_RPS: "2"
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
