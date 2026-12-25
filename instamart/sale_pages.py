@@ -32,7 +32,7 @@ def links(data) -> list[tuple[str, str]]:
         elif isinstance(o, list):
             for x in o:
                 walk(x)
-        elif isinstance(o, str) and ("layoutId=" in o or "collectionId=" in o):
+        elif isinstance(o, str) and ("layoutId" in o or "collectionId" in o):  # some links are URL-encoded
             for kind, key in (("campaign", "layoutId"), ("collection", "collectionId")):
                 for i in re.findall(rf"\b{key}=(\d+)", up.unquote(o)):
                     out[(kind, i)] = None
