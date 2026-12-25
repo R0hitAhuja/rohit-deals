@@ -556,6 +556,9 @@ class SalePages(unittest.TestCase):
         import sale_pages
         self.assertEqual(sale_pages.bar({"kind": "Chains & Necklace"}), 89)
         self.assertEqual(sale_pages.bar({"kind": "Jewelry Sets", "kind2": "Gifts For Her"}), 85)
+        for kind, want in (("Chips", 70), ("Shampoo and Conditioner", 70), ("Vegetables", 70), ("Dal and Pulses", 70),
+                           ("Home Decor", 85), ("Accessories", 85), ("Bags and Backpacks", 85), ("", 85)):
+            self.assertEqual(sale_pages.bar({"kind": kind}), want, kind)
 
     def test_seen_only_here_is_handled_again_next_pass(self):
         self.listed("N", "Sale pages", "", 60)

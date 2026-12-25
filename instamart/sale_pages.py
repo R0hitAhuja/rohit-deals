@@ -14,6 +14,11 @@ from instamart import ORIGIN, Throttled, slog
 WORKER = "sales"
 SALE_CAT = "Sale pages"
 SALE_PCT = 85.0            # for a product whose own type has no bar in thresholds.json
+EVERYDAY_PCT = 70.0        # food, drinks and personal care: Instamart's type names differ from its section names
+EVERYDAY = re.compile(r"chip|namkeen|snack|biscuit|cookie|cake|chocolate|sweet|ice cream|noodle|pasta|soda|mixer|drink|juice|"
+                      r"tea\b|coffee|milk|dairy|bread|egg|vegetable|fruit|rice|atta|flour|dal|pulse|oil|ghee|masala|spice|sauce|"
+                      r"spread|cereal|dry ?fruit|nuts|shampoo|conditioner|hair (?:care|oil|removal)|soap|shower|body wash|"
+                      r"face|skin|shav|oral|tooth|deodorant|detergent|cleaner", re.I)
 LISTED_S = 3 * 24 * 3600   # a category list gave it this recently: that worker alerts on it, so it is left alone here
 HOME_PAGES = 6
 PAGE_CAP = 8
@@ -56,13 +61,13 @@ EXACT, BY_SUB = _bars()
 
 
 def bar(it: dict, row=None) -> float:
-    """Its bar in the category list it was last in, else the bar for its own type, else SALE_PCT."""
+    """Its bar in the category list it was last in, else the bar for its own type, else 70 (everyday) or 85."""
     if row and (rules.norm(row[0]), rules.norm(row[1])) in EXACT:
         return EXACT[rules.norm(row[0]), rules.norm(row[1])]
     for t in (it.get("kind"), it.get("kind2")):
         if rules.norm(t or "") in BY_SUB:
             return BY_SUB[rules.norm(t)]
-    return SALE_PCT
+    return EVERYDAY_PCT if EVERYDAY.search(it.get("kind") or "") else SALE_PCT
 
 
 def fetch_sales(db, client, sid: str, on_item=None, report: dict | None = None, clock=time.time) -> dict:
