@@ -29,30 +29,39 @@ def tell(tag, d):
     g = items(d); new = {k: i for k, i in g.items() if k not in known and i["pid"] not in pids}
     print("GOT", tag, "products", len(g), "never seen", len(new), "in stock", sum(i["in"] for i in new.values()), "| new >=70:", [(i["name"][:44], i["price"], i["mrp"], i["pct"]) for i in sorted(new.values(), key=lambda i: -i["pct"]) if i["in"] and i["pct"] >= 70][:12])
     return g
-scripts = set()
-page.on("request", lambda r: scripts.add(r.url) if r.url.split("?")[0].endswith(".js") else None)
-page.goto(im.ORIGIN + "/", wait_until="domcontentloaded"); page.wait_for_timeout(5000)
-page.goto(im.ORIGIN + "/collection-listing?collectionId=428607&custom_back=true&brand=SUKKHI", wait_until="domcontentloaded"); page.wait_for_timeout(5000)
-print("JS", len(scripts)); paths = set(); code = []
-for u in scripts:
-    try: t = page.context.request.get(u, timeout=20000).text()
-    except Exception as e: print("JSERR", type(e).__name__); continue
-    paths |= set(re.findall(r"/?api/instamart/[A-Za-z0-9/_-]+", t)) | set(re.findall(r"[\"'`](/instamart/[A-Za-z0-9/_-]+|/[a-z-]*(?:collection|campaign|search)[A-Za-z0-9/_-]*)[\"'`]", t))
-    for w in (r"collection-listing", r"collectionId", r"search/v2", r"campaign-collection"):
-        for m in list(re.finditer(w, t))[:4]: code.append((w, t[max(0, m.start()-330):m.end()+330].replace("\n", " ")))
-print("PATHS", sorted(paths))
-done = set()
-for w, x in code:
-    if x[200:400] not in done: done.add(x[200:400]); print("CODE", w, safe(x))
+real_warn = im.slog.warn
+im.slog.warn = lambda ev, **k: print("WARN", ev, k.get("status"), k.get("wait_s"))  # never the address: it holds the store
+from collections import Counter
+def api(m, path, params, body=None):
+    url = f"{im.ORIGIN}/api/instamart/{path}?" + up.urlencode({**params}) + "&" + q
+    return c.call(m, url, body)
+def shape(d):
+    dd = d.get("data") if isinstance(d, dict) else None
+    return safe(json.dumps({"top": list(d)[:6] if isinstance(d, dict) else type(d).__name__, "data": list(dd)[:10] if isinstance(dd, dict) else type(dd).__name__, "msg": d.get("statusMessage") if isinstance(d, dict) else ""}))
 page.goto(im.ORIGIN, wait_until="domcontentloaded"); page.wait_for_timeout(3000)
-off = 0; allg = {}
-for n in range(8):
-    d = c.call("GET", f"{im.ORIGIN}/api/instamart/home/v2?offset={off}&{q}&clientId=INSTAMART-APP")
-    if not d: print("HOME none"); break
-    t = up.unquote(json.dumps(d)); g = tell(f"home {off}", d); allg.update(g)
-    print("HLINKS", sorted({safe(x)[:200] for x in re.findall(r"(?:collection|listing|campaign|category)[a-z_-]*\?[^\"\\ ]{5,220}", t)})[:45])
-    print("HNEXT", safe(json.dumps((d.get("data") or {}).get("pageOffset")))[:200])
-    nx = im.next_page(d)
-    if not nx or nx[0] == off: break
-    off = nx[0]
+h = api("GET", "home/v2", {"offset": 0, "clientId": "INSTAMART-APP"}) or {}
+t = up.unquote(json.dumps(h)); cids = list(dict.fromkeys(re.findall(r"collectionId=(\d+)", t))); lids = list(dict.fromkeys(re.findall(r"layoutId=(\d+)", t)))
+print("HOMEIDS", cids, lids)
+TOT, NEW = {}, {}
+def crawl(tag, path, params, meth="GET", body=None, cap=6):
+    off, got = 0, {}
+    for n in range(cap):
+        d = api(meth, path, {**params, "offset": off}, body)
+        if not d: print("NONE", tag, "page", n); break
+        if n == 0: print("SHAPE", tag, shape(d), "next", safe(json.dumps((d.get("data") or {}).get("pageOffset") if isinstance(d.get("data"), dict) else None))[:200])
+        g = im.parse_items(d, sid); fresh = set(g) - set(got); got.update(g)
+        po = (d.get("data") or {}).get("pageOffset") or {} if isinstance(d.get("data"), dict) else {}
+        nx = im.next_page(d); no = nx[0] if nx else po.get("nextOffset")
+        if not fresh or no in (None, "", str(off), off): break
+        off = no
+    new = {k: i for k, i in got.items() if k not in known and i["pid"] not in pids}; TOT.update(got); NEW.update(new)
+    print("READ", tag, "products", len(got), "never seen", len(new), "| >=70 in stock:", [(i["name"][:44], i["price"], i["mrp"], i["pct"]) for i in new.values() if i["in"] and i["pct"] >= 70][:8]); return got
+g = crawl("sukkhi brand", "collection/v2", {"collectionId": 428607, "brand": "SUKKHI"}); print("NAMES", [(i["name"][:44], i["price"], i["pct"], i["in"]) for i in g.values()][:25])
+crawl("collection no brand", "collection/v2", {"collectionId": 428607}, cap=3)
+crawl("bioderma brand", "collection/v2", {"collectionId": 428607, "brand": "Bioderma"}, cap=3)
+for x in cids: crawl("home collection " + x, "collection/v2", {"collectionId": x}, cap=8)
+for x in lids: crawl("home campaign " + x, "campaign/listing/v2", {"layoutId": x}, cap=6)
+for w in ("sukkhi", "gifts for her", "jewellery set"):
+    crawl("search " + w, "search/v2", {"ageConsent": "false"}, "POST", {"facets": [], "sortAttribute": "", "query": w, "search_results_offset": "0", "page_type": "INSTAMART_SEARCH_PAGE", "is_pre_search_tag": False}, cap=3)
+print("TOTAL", len(TOT), "never seen", len(NEW), "in stock", sum(i["in"] for i in NEW.values()), ">=70", sum(i["in"] and i["pct"] >= 70 for i in NEW.values()), ">=85", sum(i["in"] and i["pct"] >= 85 for i in NEW.values()))
 print("STATS", c.stats); c.close()
