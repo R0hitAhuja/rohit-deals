@@ -1,0 +1,47 @@
+name: Temporary Amazon dry run
+on:
+  push:
+    branches: [amazon-store-pages]
+    paths: [".github/workflows/tmp-amazon-dry.yml"]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 28
+    env: {TZ: Asia/Kolkata, WORKER: amazon, AZ_MODE: log, AZ_RPS: "2", AZ_QUICK_GAP_S: "0", AZ_COOKIE: "${{ secrets.AZ_COOKIE }}", GH_TOKEN: "${{ github.token }}"}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip}
+      - run: pip install -q -r requirements.txt
+      - run: mkdir -p data && gh release download db-backup -p amazon.db -D data -R ${{ github.repository }}
+      - name: Extra lists only, both halves of the words
+        run: |
+          python -u - <<'P'
+          import sys, time
+          sys.path.insert(0, "amazon")
+          import amazon as a
+          db = a.db_open(a.DB_PATH)
+          s = a.AmazonNow(); s.find_store(); s.storefront_nodes()
+          known = {r[0] for r in db.execute("select id from items where last_seen > (select max(last_seen) from items) - 1200")}
+          print("STORES", len(s.stores), list(s.stores.values()))
+          got = {}
+          def on(prods, where):
+              for p in prods:
+                  it = a.parse_product(p)
+                  if not it or p["asin"] in known or p["asin"] in got: continue
+                  it["cat"] = a.extra_category(p); it["sub"] = where; it["places"] = {(it["cat"], where)}; a.load_history(db, it)
+                  got[p["asin"]] = it
+          for part in (0, 1):
+              t, r = time.time(), s.requests
+              st = a.read_extra(s, part, t + a.EXTRA_MAX_S, on)
+              if part == 0: s.stores_done = dict(s.stores); s.stores = {}
+              print("PART", part, st, "requests", s.requests - r, "secs", round(time.time() - t), "throttled", s.throttled, "new", len(got))
+          import collections
+          print("CATS", collections.Counter(i["cat"] for i in got.values()).most_common())
+          for bar in (70, 75, 80, 85, 90): a.CAT_PCT["christmas & decor"] = bar; print("XBAR", bar, sum(a.is_deal(i) and i["cat"] == "Christmas & Decor" for i in got.values()))
+          for i in got.values():
+              if a.is_deal(i): print("DEAL", i["discount"], a.needed_pct(i), i["price"], i["mrp"], "|", i["cat"], "|", i["sub"], "|", i["name"][:70])
+          s.close()
+          P

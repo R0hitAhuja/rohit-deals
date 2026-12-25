@@ -46,7 +46,10 @@
   "Home Lifestyle": 90,
   "Kitchen Utilities": 85,
   "Hardware & Electricals": 90,
-  "Vehicle Accessories": 90
+  "Vehicle Accessories": 90,
+  "Christmas & Decor": 90,
+  "Grocery (search)": 65,
+  "Health (search)": 70
  },
  "_collection_only_note": "A product listed ONLY in collections (no real category) takes these bars, the lowest of its collections; 'Collection > Subcategory' first, then the collection, then 'default'. 19 Dec 2026: ~150 products are collection-only, nearly all bags, party, gift and home items with padded MRPs (Safari backpacks 73-75%, Glun, Frenchware, Synergy, Pure Source); the food and beauty collections keep grocery-style bars so a real deal there still alerts.",
  "collection_only": {

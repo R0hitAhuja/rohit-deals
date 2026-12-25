@@ -5,6 +5,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import amazon as a
 
 a.RETRY_WAITS_S = (0.02,) * 3
+WORDS, a.SEARCHES = a.SEARCHES, []  # the extra-products tests below set their own
 FAIL = []
 def check(name, got, want):
     ok = got == want
@@ -348,6 +349,47 @@ db7 = fresh_db(); near = NI("Tasty Ice Cream", 47, CH)
 a.note_near_miss(db7, near, 1.0); db7.execute("UPDATE near_miss SET need=50")   # saved under the old bar
 check("a saved near miss takes the new bar", (a.note_near_miss(db7, near, 2.0),
       db7.execute("select need, seen from near_miss").fetchone()), (False, (60.0, 2)))
+
+print("\n== store pages and searches")
+def G(asin, title, price, mrp, group):
+    return {**P(asin, title, price, mrp), "productCategory": {"websiteDisplayGroup": group + "_display_on_website"}}
+class ExtraStore(FakeStore):
+    def __init__(self, cats, pages, found):
+        super().__init__(cats, list(cats))
+        self.stores, self.pages, self.found, self.asked = {n: t for n, t in pages}, {n: found[t] for n, t in pages}, found, []
+    def read_store(self, node, until=0): return self.pages[node]
+    def search(self, word, until=0):
+        self.asked.append(word)
+        if isinstance(self.found[word], Exception): raise self.found[word]
+        return self.found[word]
+CATS = {"1": ("Fresh Fruits", "Fresh Fruits", False, [P("L1", "Plain Mango", 90, 100)])}
+XMAS = [G("X1", "Santa Hat", 9, 100, "home"), G("X2", "Santa Mug", 15, 100, "kitchen"), G("X3", "Santa Cake", 30, 100, "grocery"),
+        P("L1", "Plain Mango", 20, 100)]
+words = {"Christmas Store": XMAS, "w1": [G("S1", "Steel Rack", 12, 100, "home")], "w2": [G("S2", "Dog Bowl", 25, 100, "pet_products")]}
+a.SEARCHES = ["w1", "w2"]
+dbx = fresh_db(); dbx.execute("INSERT INTO meta VALUES ('seeded','1')")
+sx = ExtraStore(CATS, [("9", "Christmas Store")], words)
+st, sent = run(dbx, sx)
+check("store page: 91% santa hat and 70% cake sent, 85% santa mug not", sorted("Hat" in t or "Cake" in t for _, t in sent), [True, True])
+check("half the words per scan, the rest next time", (sx.asked, run(dbx, sx)[0]["searches"], sx.asked), (["w1", "w2"], 1, ["w1", "w2"]))
+check("saved with their category", dbx.execute("select id, cat, sub from items order by id").fetchall(),
+      [("L1", "Fresh Fruits", ""), ("S1", "Home Lifestyle", "Search: w1"), ("S2", "Pet Supplies", "Search: w2"),
+       ("X1", "Christmas & Decor", "Christmas Store"), ("X2", "Christmas & Decor", "Christmas Store"),
+       ("X3", "Grocery (search)", "Christmas Store")])
+check("a listed product keeps its list's price and category", dbx.execute("select price from items where id='L1'").fetchone()[0], 90)
+check("a word's product stays in stock in the scan that doesn't search it", dbx.execute("select in_stock from items where id='S1'").fetchone()[0], 1)
+dbx.execute("update items set last_seen=last_seen-20000 where id in ('S1','L1')"); sx.found["w1"] = []; run(dbx, sx)
+check("...but not once unseen for hours", dbx.execute("select in_stock from items where id='S1'").fetchone()[0], 0)
+sx.found["w2"] = a.Blocked("x")
+st, _ = run(dbx, sx)
+check("a blocked search doesn't spoil the scan", (st["extra_skipped"], st.get("blocked"), st["items"]), (1, None, 1))
+a.SEARCHES = []
+check("store links: read from escaped text, terms page left out", a.store_links(
+      'x"/tez/browse/explore/collection?qcbrand=B\\u0026nodeId=224636053031\\u0026title=Christmas%20Store" '
+      '"/tez/browse/explore/collection?nodeId=211377129031&amp;title=Terms+and+Conditions"'), {"224636053031": "Christmas Store"})
+check("every group's category has a bar", [c for c in set(a.GROUP_CATEGORY.values()) if a._norm(c) not in a.CAT_PCT], [])
+check("christmas & decor needs 90", a.CAT_PCT["christmas & decor"], 90.0)
+check("searches: no doubles", (len(WORDS) > 100, len(WORDS) - len(set(WORDS))), (True, 0))
 
 print("\n== cookies")
 s = a.AmazonNow(cookie='session-id=1; x-acbin="ab@c"; at-acbin=Atza|x=y')
