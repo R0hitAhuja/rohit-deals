@@ -55,32 +55,28 @@ def search(w):
         if off >= 3 and all(p["asin"] in known for p in ps) and not any(a not in known for a in got): break
         off = m.get("nextOffset") if (m.get("nextOffset") or 0) > off else off + 1
     qstat[w] = (len(got), sum(a not in known for a in got), tot, off is None)
-# 1. do lists really end where the scanner stops?
-def beyond(n):
-    items, _, _ = s.read_category(n); a0 = {p["asin"] for p in items}; pages = 0; extra = set()
-    for off in range(max(1, len(a0)//10), max(1, len(a0)//10) + 1): pass
-    k = 0
-    while True:
-        d = s.get_json("/tez/browse/category", {"nodeId": n, "brandId": s.brand_id, "offset": k})
-        if not amazon._products(d) or k > 30: break
-        k += 1
-    for off in (k + 1, k + 2, k + 4):
-        extra |= {p["asin"] for p in amazon._products(s.get_json("/tez/browse/category", {"nodeId": n, "brandId": s.brand_id, "offset": off}))} - a0
-    return n, len(a0), k, len(extra)
-random.seed(1)
-big = sorted(nodes, key=nodes.get, reverse=True)[:6]; samp = big + random.sample([n for n in nodes if n not in big and nodes[n]], 8)
+import re
+raw = s._get(amazon.ORIGIN + "/tez/browse/home", follow_redirects=True).text; off = 0
+for _ in range(40):
+    d = s.get_json("/tez/browse/storefront", {"brandId": s.brand_id, "offset": off}); raw += json.dumps(d); m = d.get("metadata") or {}
+    for w in d.get("widgets") or []: print("WIDGET", str(w.get("template"))[:30], str(w.get("title"))[:50], "products", len((w.get("data") or {}).get("products") or []))
+    if not m.get("hasMoreWidgets") or not m.get("nextOffset") or m["nextOffset"] <= off: break
+    off = m["nextOffset"]
+hw = {}
+def walk(o):
+    if isinstance(o, dict):
+        if o.get("asin") and o.get("title"): hw[o["asin"]] = o
+        [walk(v) for v in o.values()]
+    elif isinstance(o, list): [walk(v) for v in o]
+print("HOMESEARCH", sorted(set(re.findall(r"searchKeyword[\\\"=:]+([A-Za-z0-9 %+_-]{2,40})", raw)))[:80])
+print("HOMELINKS", collections.Counter(re.findall(r"/tez/browse/[a-zA-Z/]+", raw)).most_common(20))
+W = [w for w in W if w in set(W[365:])] + "christmas;santa;xmas;snow;reindeer;bells;ornaments;wreath;party;celebration;decoration;kids gift;women gift;men gift;combo;pack of 10;adult diaper;medicine;tablet;syrup;ayurvedic;bandage;gift wrap paper;ribbon;festive;puja;books hindi;stainless steel;wooden;plastic;cotton cloth;led".split(";")
 with ThreadPoolExecutor(4) as ex:
-    for r in ex.map(beyond, samp): print("LISTEND", r)
-    # 2. lists the app links to that the scanner didn't read
-    links = s.home_nodes | s.storefront_nodes()
-    for path in ("/tez/browse/merch", "/tez/browse/merch/g", "/tez/browse/deals"):
-        d = s.get_json(path, {"brandId": s.brand_id, "offset": 0}); links |= set(amazon.NODE_RE.findall(json.dumps(d)))
-        print("PAGE", path, "widgets", len(d.get("widgets") or []), [str(w.get("title"))[:30] for w in (d.get("widgets") or [])][:8])
-    print("LINKED", len(links), "not read by scanner", [n for n in links if n not in nodes][:20])
     try: list(ex.map(search, W))
     except amazon.Blocked as e: print("BLOCKED", e)
 print("SWEEP words", len(qstat), "of", len(W), "requests", s.requests, "throttled", s.throttled, "secs", round(time.time() - T0))
 buy = {a: p for a, p in found.items() if amazon.in_stock(p) and amazon.parse_product(p)}
+print("CART", collections.Counter(str(p.get("canAddToCart")) for a, p in buy.items() if a not in known))
 miss = {a: p for a, p in buy.items() if a not in known}
 stale = [a for a in buy if a in known and known[a] < last - 1200]
 print("FOUND", len(found), "buyable", len(buy), "never seen", len(miss), "known but not in latest scan", len(stale))
