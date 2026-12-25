@@ -10,8 +10,6 @@ on:
         description: "Up to two category ids that came back blank"
         type: string
         default: ""
-  push:
-    branches: [amazon-second-machine]
 
 permissions:
   contents: read
