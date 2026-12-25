@@ -69,10 +69,11 @@ jobs:
           cache: pip
       - if: steps.hours.outputs.open == 'true'
         run: pip install -r requirements.txt
-      - if: steps.hours.outputs.open == 'true'
-        run: playwright install chromium
-      - if: steps.hours.outputs.open == 'true'
-        run: playwright install-deps chromium
+      # GitHub's machine comes with Chrome, which flipkart.py tries first. On 25 Dec 2026 installing the system
+      # packages took 10-16 minutes instead of seconds, and one scan was cut off.
+      - name: Install a browser if Chrome is missing
+        if: steps.hours.outputs.open == 'true'
+        run: google-chrome --version || playwright install --with-deps chromium
 
       - name: Download the Flipkart database
         if: steps.hours.outputs.open == 'true'

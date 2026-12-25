@@ -18,7 +18,7 @@ jobs:
       - uses: actions/setup-python@v5
         with: {python-version: "3.12", cache: pip}
       - run: pip install -q -r requirements.txt
-      - run: playwright install --with-deps chromium > /dev/null
+      - run: google-chrome --version || playwright install --with-deps chromium
       - run: mkdir -p data && gh release download db-backup -p flipkart.db -D data -R ${{ github.repository }}
         env: {GH_TOKEN: "${{ github.token }}"}
       - run: date +"FK_JOB_START=%s" >> "$GITHUB_ENV"
