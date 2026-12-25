@@ -1,0 +1,35 @@
+# Started by an Amazon Now scan when Amazon answers it with 503s or blank lists: asks for the same lists from another
+# machine, to tell a per-machine limit from a problem at Amazon or with the account (amazon/second_machine.py).
+# Two or three read-only requests, no alerts. Repo variable AZ_SECOND_MACHINE = off stops it.
+name: Amazon second machine check
+
+on:
+  workflow_dispatch:
+    inputs:
+      nodes:
+        description: "Up to two category ids that came back blank"
+        type: string
+        default: ""
+  push:
+    branches: [amazon-second-machine]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      TZ: Asia/Kolkata
+      WORKER: amazon
+      AZ_COOKIE: ${{ secrets.AZ_COOKIE }}
+      NODES: ${{ inputs.nodes }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -q -r requirements.txt
+      - run: python -u amazon/second_machine.py

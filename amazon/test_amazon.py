@@ -423,5 +423,37 @@ check("a few minutes of 503 do not lose the scan", home([page(503, "busy")] * 4 
 check("503 all along gives up", home([page(503, "busy")] * 6), ("blocked", [10, 30, 60, 120, 120]))
 check("a bot check stops after 3", home([page(200, "captcha")] * 3), ("blocked", [10, 30]))
 
+print("\n== second machine")
+import second_machine as sm
+def second(home_page, lists, nodes):
+    st, asked, it = a.AmazonNow(cookie="session-id=1"), [], iter([home_page, *lists])
+    def get(url, params=None, **k):
+        asked.append((params or {}).get("nodeId", "home"))
+        r = next(it)
+        if r is None:
+            raise a.httpx.ConnectError("x")
+        return r
+    st._slot, st._get = (lambda: None), get
+    return sm.check(st, nodes), asked
+def listing(n):
+    return types.SimpleNamespace(status_code=200, text="", json=lambda: {"data": {"x": n}})
+real_products, a._products = a._products, lambda d: [1] * d.get("x", 0)
+check("products there: per machine", second(GOOD, [listing(5), listing(9)], ["1", "2", "3"]), ("fine here", ["home", "1", "2"]))
+check("503 there too", second(GOOD, [page(503, ""), listing(0)], ["1", "2"]), ("unwell here too", ["home", "1", "2"]))
+check("home page 503 asks nothing more", second(page(503, "busy"), [], ["1"]), ("unwell here too", ["home"]))
+check("no answer", second(None, [], ["1"]), ("unwell here too", ["home"]))
+check("no blank list named: one top list", second(GOOD, [listing(5)], [])[1], ["home", a.SEED_NODES[0]])
+a._products = real_products
+started = []
+a.BAD_PATCH[0] = started.append
+home([page(503, "busy")] * 6)
+check("a bad patch starts it once per scan", (started, a.BAD_PATCH[0]), ([[]], None))
+a.BAD_PATCH[0] = started.append
+home([page(200, "captcha")] * 3)
+check("a bot check does not start it", started, [[]])
+a.BAD_PATCH[0] = None
+os.environ.pop("AZ_SECOND_MACHINE", None)
+check("off outside the scan workflow", sm.start(["1"]), False)
+
 print("\nFAILED:", FAIL or "none")
 sys.exit(1 if FAIL else 0)

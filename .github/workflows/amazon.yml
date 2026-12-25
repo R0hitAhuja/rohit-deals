@@ -33,6 +33,7 @@ jobs:
     timeout-minutes: 30   # a full pass is ~12 min at 2 requests a second, then quick checks until ~:27/:57
     permissions:
       contents: write      # keeps the database as a release file
+      actions: write       # starts amazon-second-machine.yml when Amazon has a bad patch
     env:
       TZ: Asia/Kolkata
       WORKER: amazon
@@ -70,6 +71,9 @@ jobs:
       - name: Scan Amazon Now
         env:
           ONLY: ${{ inputs.only }}
+          AZ_SECOND_MACHINE: ${{ vars.AZ_SECOND_MACHINE || 'on' }}   # set the variable to off to stop the check
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: python -u amazon/amazon_scan.py
 
       - name: Keep the log

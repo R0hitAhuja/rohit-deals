@@ -389,6 +389,8 @@ class AmazonNow:
                 status = r.status_code
             slog.warn("az_home_retry", attempt=attempt, status=status, page=page)
             LAST_PROGRESS[0] = time.time()
+            if attempt == 2 and (status == 0 or status >= 500):
+                bad_patch([])
             if wait_s is None or (attempt >= 3 and 0 < status < 500):
                 raise Blocked(f"{page} on the home page {attempt} times (http {status}; signed out, bot check, or Amazon Now "
                               "does not deliver here)")
@@ -972,6 +974,15 @@ def crawl(store: AmazonNow, seeds: list[str], expand: bool = True, workers: int 
     return prods, label, places, st
 
 
+BAD_PATCH = [None]  # amazon_scan.py sets it: called once per scan, with some blank lists, when Amazon has a bad spell
+
+
+def bad_patch(nodes: list[str]) -> None:
+    call, BAD_PATCH[0] = BAD_PATCH[0], None
+    if call:
+        call(nodes)
+
+
 def reread_empty(read_all, empty, suspect: set, listed: dict, st: dict, until: float | None) -> Blocked | None:
     """User, 23 Dec 2026: "if far more lists than usual come back empty, wait a minute or two and read those again".
     About 23 of 521 lists are always empty; on 21 Dec (5:30 PM) and 23 Dec (5 AM) Amazon answered 503 or with empty
@@ -987,6 +998,7 @@ def reread_empty(read_all, empty, suspect: set, listed: dict, st: dict, until: f
             break
         slog.warn("az_empty_lists", empty=len(nodes), lists=len(listed), wait_s=wait_s)
         LAST_PROGRESS[0] = time.time()
+        bad_patch([n for n in nodes if n in top])
         time.sleep(wait_s)
         probe = ([n for n in nodes if n in top] or nodes)[:6]
         if blocked := read_all(probe, limit):

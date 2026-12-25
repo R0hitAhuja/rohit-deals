@@ -17,6 +17,7 @@ import telegram_keys  # noqa: E402
 telegram_keys.load_dotenv()
 
 import amazon  # noqa: E402
+import second_machine  # noqa: E402
 
 RUN_S = float(os.getenv("AZ_RUN_S", "1620"))  # quick checks end this long after the start (the job's limit is 30 min)
 STALL_S = float(os.getenv("AZ_STALL_S", "600"))
@@ -59,6 +60,8 @@ def main() -> None:
                      only=",".join(only) if only else "all")
     amazon.LAST_PROGRESS[0] = time.time()
     threading.Thread(target=_watchdog, daemon=True).start()
+    if not only:
+        amazon.BAD_PATCH[0] = second_machine.start
     store = amazon.AmazonNow()
     db = amazon.db_open(os.getenv("AZ_DB_PATH", amazon.DB_PATH))
     try:
