@@ -6,7 +6,7 @@ worker's copy back into it afterwards, so a deal alerted by any worker in any ea
 Usage: python instamart/scan.py [worker_name]
   worker_name  One of the workers in thresholds.json (fresh, grocery, treats, munchies, beverages, personal,
                lifestyle, household, clearance). Each scans the subcategories listed for it, at that subcategory's
-               minimum % off. Omit to scan every category on one runner with the old fixed thresholds.
+               minimum % off. "sales" reads the home screen's sale pages instead (sale_pages.py). Omit to scan every category on one runner with the old fixed thresholds.
 """
 import os
 import sys
@@ -20,8 +20,9 @@ telegram_keys.load_dotenv()
 
 import instamart  # noqa: E402
 import rules  # noqa: E402
+import sale_pages  # noqa: E402
 
-WORKERS = list(rules.DATA["workers"])
+WORKERS = [*rules.DATA["workers"], sale_pages.WORKER]
 
 
 def plan_for(worker: str, client) -> list[dict]:
@@ -44,7 +45,7 @@ def main() -> None:
         sys.exit(1)
 
     label = worker or "all"
-    instamart.slog.info("start", worker=label, min_pct=rules.DATA["workers"][worker]["default"] if worker else "mixed",
+    instamart.slog.info("start", worker=label, min_pct=rules.DATA["workers"].get(worker, {}).get("default", "mixed"),
                         gap_s=instamart.GAP_S, mode=instamart.MODE, where="github", use_browser=instamart.USE_BROWSER)
 
     # Use Playwright browser client on GitHub, curl_cffi locally
@@ -56,7 +57,9 @@ def main() -> None:
     db_path = os.getenv("DB_PATH", str(instamart.BASE / "data" / "instamart.db"))
     db = instamart.db_open(db_path)
     try:
-        if worker:
+        if worker == sale_pages.WORKER:
+            fetch = lambda c, sid, **kw: sale_pages.fetch_sales(db, c, sid, **kw)
+        elif worker:
             fetch = lambda c, sid, **kw: instamart.fetch_all(c, sid, plan=plan_for(worker, c), **kw)
         else:
             fetch = instamart.fetch_all

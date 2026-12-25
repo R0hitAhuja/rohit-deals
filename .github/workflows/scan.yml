@@ -33,9 +33,9 @@ jobs:
     timeout-minutes: 25   # midday passes wait longer on throttles; still ends before the next half hour
     strategy:
       fail-fast: false
-      max-parallel: 9
+      max-parallel: 10
       matrix:
-        worker: [fresh, grocery, treats, munchies, beverages, personal, lifestyle, household, clearance]
+        worker: [fresh, grocery, treats, munchies, beverages, personal, lifestyle, household, clearance, sales]
     env:
       TZ: Asia/Kolkata
       WORKER: ${{ matrix.worker }}

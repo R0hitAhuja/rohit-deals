@@ -511,6 +511,78 @@ class Merging(unittest.TestCase):
         self.assertTrue(merge_db.merge(os.path.join(t, "o.db"), ins)["seeded"])
 
 
+class SalePages(unittest.TestCase):
+    """The home screen's sale pages: only products no category list gives, each at its own type's bar."""
+
+    def setUp(self):
+        self.db = instamart.db_open(os.path.join(tempfile.mkdtemp(), "a.db"))
+        self.replies, self.calls, self.slept = {}, [], []
+
+    def client(self, throttle=None):
+        def call(method, url, body=None):
+            self.calls.append(url)
+            if throttle and throttle in url:
+                raise instamart.Throttled("x")
+            for k, v in self.replies.items():
+                if k in url:
+                    return v.pop(0) if isinstance(v, list) else v
+        return types.SimpleNamespace(call=call, sleep=self.slept.append, stats={"requests": 0, "ok": 0, "throttled": 0, "errors": 0})
+
+    def run_it(self, **kw):
+        import sale_pages
+        got, rep = [], {}
+        sale_pages.fetch_sales(self.db, self.client(**kw), "1", on_item=got.append, report=rep)
+        return got, rep
+
+    HOME = {"data": {"cards": [{"link": "swiggy://listing?custom_back=true&layoutId=77"},
+                               {"link": "swiggy%3A%2F%2Fcollection-listing%3FcollectionId%3D55"}]}}
+
+    def listed(self, spin, cat, sub, ago):
+        instamart.record(self.db, {"spin": spin, "pid": "P", "name": spin, "qty": "", "cat": cat, "sub": sub, "price": 10,
+                                   "mrp": 20, "pct": 50, "in": True}, time.time() - ago)
+
+    def test_reads_linked_pages_and_skips_listed_products(self):
+        self.listed("L", "Fashion", "Watches", 3600)
+        self.listed("OLD", "Fresh Vegetables", "Fresh Vegetables", 5 * 86400)
+        self.replies = {"home/v2": self.HOME, "layoutId=77": page([prod("L", 10, 20), prod("N", 10, 100), prod("OLD", 5, 50)]),
+                        "collectionId=55": page([prod("N", 10, 100), prod("C", 7, 70)])}
+        got, rep = self.run_it()
+        self.assertEqual([i["spin"] for i in got], ["N", "OLD", "C"])
+        self.assertEqual([i["thr"] for i in got], [85, 70, 85])
+        self.assertEqual({i["cat"] for i in got}, {"Sale pages"})
+        self.assertEqual((rep["sale_pages"], rep["sale_pages_unread"], rep["already_listed"]), (2, 0, 1))
+
+    def test_own_type_sets_the_bar(self):
+        import sale_pages
+        self.assertEqual(sale_pages.bar({"kind": "Chains & Necklace"}), 89)
+        self.assertEqual(sale_pages.bar({"kind": "Jewelry Sets", "kind2": "Gifts For Her"}), 85)
+
+    def test_seen_only_here_is_handled_again_next_pass(self):
+        self.listed("N", "Sale pages", "", 60)
+        self.replies = {"home/v2": self.HOME, "layoutId=77": page([prod("N", 10, 100)]), "collectionId=55": page([])}
+        self.assertEqual([i["spin"] for i in self.run_it()[0]], ["N"])
+
+    def test_next_pages_and_one_retry(self):
+        two = page([prod("A", 1, 9)])
+        two["data"]["pageOffset"] = {"nextOffset": "1", "nextEndPoint": ""}
+        self.replies = {"home/v2": self.HOME, "layoutId=77&offset=0": two, "layoutId=77&offset=1": page([prod("B", 1, 9)]),
+                        "collectionId=55": [None, page([prod("C", 1, 9)])]}
+        got, rep = self.run_it()
+        self.assertEqual(([i["spin"] for i in got], rep["sale_pages_unread"], self.slept), (["A", "B", "C"], 0, [30]))
+
+    def test_throttled_keeps_what_was_read(self):
+        self.replies = {"home/v2": self.HOME, "layoutId=77": page([prod("A", 1, 9)])}
+        got, rep = self.run_it(throttle="collectionId=55")
+        self.assertEqual([i["spin"] for i in got], ["A"])
+
+    def test_no_home_reply(self):
+        self.assertEqual(self.run_it()[0], [])
+
+    def test_ids_of_other_stores_are_ignored(self):
+        self.replies = {"home/v2": self.HOME, "layoutId=77": page([prod("X", 1, 9, pod="2")])}
+        self.assertEqual(self.run_it()[0], [])
+
+
 class Files(unittest.TestCase):
     def test_thresholds_consistent(self):
         d = rules.DATA
@@ -549,7 +621,8 @@ class Files(unittest.TestCase):
         import yaml
         wf = yaml.safe_load((BASE / ".github" / "workflows" / "scan.yml").read_text(encoding="utf-8"))
         scan = wf["jobs"]["scan"]
-        self.assertEqual(scan["strategy"]["matrix"]["worker"], list(rules.DATA["workers"]))
+        self.assertEqual(scan["strategy"]["matrix"]["worker"], [*rules.DATA["workers"], "sales"])
+        self.assertEqual(scan["strategy"]["max-parallel"], 10)
         for k in ("IM_STORE_ID", "IM_LAT", "IM_LNG", "IM_ADDRESS", "IN_TELEGRAM_BOT_TOKEN", "IN_TELEGRAM_CHAT_ID"):
             self.assertEqual(scan["env"][k], "${{ secrets.%s }}" % k)
         self.assertEqual(scan["env"]["USE_BROWSER"], "true")

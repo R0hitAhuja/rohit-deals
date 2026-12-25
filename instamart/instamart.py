@@ -155,6 +155,7 @@ def _item(prod: dict, v: dict, sid: str, cat: str, sub: str) -> dict | None:
             "name": v.get("displayName") or prod.get("displayName") or "",
             "brand": v.get("brandName") or prod.get("brand") or "", "qty": v.get("quantityDescription") or "",
             "price": offer, "mrp": mrp, "pct": pct, "in": bool(in_stock), "cat": cat, "sub": sub,
+            "kind": v.get("category") or "", "kind2": v.get("subCategoryType") or "",
             "max_qty": (v.get("cartAllowedQuantity") or {}).get("allowedQuantity")}
 
 
@@ -339,7 +340,7 @@ class BrowserClient:
             self.consec = 0
             if status != 200:
                 self.stats["errors"] += 1
-                slog.warn("im_http", status=status, url=url[:120])
+                slog.warn("im_http", status=status, url=url.split("?")[0])
                 return None
             try:
                 self.stats["ok"] += 1
@@ -406,7 +407,7 @@ class Client:
             self.consec = 0
             if r.status_code != 200:
                 self.stats["errors"] += 1
-                slog.warn("im_http", status=r.status_code, url=url[:120])
+                slog.warn("im_http", status=r.status_code, url=url.split("?")[0])
                 return None
             try:
                 self.stats["ok"] += 1
