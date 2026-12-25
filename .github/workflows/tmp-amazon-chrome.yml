@@ -1,0 +1,16 @@
+name: Temporary Amazon Chrome check
+on:
+  push:
+    branches: [amazon-chrome-check]
+permissions: {contents: read}
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env: {TZ: Asia/Kolkata, WORKER: amazon, AZ_COOKIE: "${{ secrets.AZ_COOKIE }}"}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip}
+      - run: pip install -q -r requirements.txt
+      - run: python -u amazon/check_chrome.py
