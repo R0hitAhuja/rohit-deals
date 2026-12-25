@@ -363,14 +363,14 @@ class ExtraStore(FakeStore):
         if isinstance(self.found[word], Exception): raise self.found[word]
         return self.found[word]
 CATS = {"1": ("Fresh Fruits", "Fresh Fruits", False, [P("L1", "Plain Mango", 90, 100)])}
-XMAS = [G("X1", "Santa Hat", 9, 100, "home"), G("X2", "Santa Mug", 15, 100, "kitchen"), G("X3", "Santa Cake", 30, 100, "grocery"),
+XMAS = [G("X1", "Santa Hat", 9, 100, "home"), G("X2", "Santa Mug", 16, 100, "kitchen"), G("X3", "Santa Cake", 30, 100, "grocery"),
         P("L1", "Plain Mango", 20, 100)]
 words = {"Christmas Store": XMAS, "w1": [G("S1", "Steel Rack", 12, 100, "home")], "w2": [G("S2", "Dog Bowl", 25, 100, "pet_products")]}
 a.SEARCHES = ["w1", "w2"]
 dbx = fresh_db(); dbx.execute("INSERT INTO meta VALUES ('seeded','1')")
 sx = ExtraStore(CATS, [("9", "Christmas Store")], words)
 st, sent = run(dbx, sx)
-check("store page: 91% santa hat and 70% cake sent, 85% santa mug not", sorted("Hat" in t or "Cake" in t for _, t in sent), [True, True])
+check("store page: 91% santa hat and 70% cake sent, 84% santa mug not", sorted("Hat" in t or "Cake" in t for _, t in sent), [True, True])
 check("half the words per scan, the rest next time", (sx.asked, run(dbx, sx)[0]["searches"], sx.asked), (["w1", "w2"], 1, ["w1", "w2"]))
 check("saved with their category", dbx.execute("select id, cat, sub from items order by id").fetchall(),
       [("L1", "Fresh Fruits", ""), ("S1", "Home Lifestyle", "Search: w1"), ("S2", "Pet Supplies", "Search: w2"),
@@ -398,7 +398,7 @@ real.get_json = fake_json
 check("a store page is read to its end", (len(real.read_store("1")), calls), (6, [("merch", 0), ("merch", 1), ("merch", 2)])); calls.clear()
 check("a search is read to its end", (len(real.search("x")), len(calls)), (3, 3))
 check("every group's category has a bar", [c for c in set(a.GROUP_CATEGORY.values()) if a._norm(c) not in a.CAT_PCT], [])
-check("christmas & decor needs 90", a.CAT_PCT["christmas & decor"], 90.0)
+check("christmas & decor needs 85", a.CAT_PCT["christmas & decor"], 85.0)
 check("searches: no doubles", (len(WORDS) > 100, len(WORDS) - len(set(WORDS))), (True, 0))
 
 print("\n== cookies")
