@@ -255,11 +255,12 @@ class BrowserClient:
             return
         from playwright.sync_api import sync_playwright
         self._pw = sync_playwright().start()
-        self._browser = self._pw.chromium.launch(
-            headless=True,
-            args=['--no-sandbox', '--disable-setuid-sandbox', '--disable-blink-features=AutomationControlled',
-                  '--disable-dev-shm-usage', '--disable-gpu']
-        )
+        args = ['--no-sandbox', '--disable-setuid-sandbox', '--disable-blink-features=AutomationControlled',
+                '--disable-dev-shm-usage', '--disable-gpu']
+        try:  # the machine's own Chrome (GitHub's has it), else the Chromium that Playwright installed
+            self._browser = self._pw.chromium.launch(channel="chrome", headless=True, args=args)
+        except Exception:
+            self._browser = self._pw.chromium.launch(headless=True, args=args)
         ctx = self._browser.new_context(
             user_agent='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36 Edg/128.0.0.0'
         )

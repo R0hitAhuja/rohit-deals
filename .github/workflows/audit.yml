@@ -44,7 +44,7 @@ jobs:
           cache: pip
       - run: pip install -r requirements.txt
       - name: Install Chromium for Playwright
-        run: python -m playwright install chromium --with-deps
+        run: google-chrome --version || python -m playwright install chromium --with-deps   # GitHub's machine has Chrome
 
       - name: Last check's findings
         run: |
