@@ -1,0 +1,24 @@
+name: Temporary Flipkart check
+on:
+  push:
+    branches: [flipkart-full-read]
+    paths: [".github/workflows/tmp-flipkart-check.yml", "flipkart/measure_full.py"]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      TZ: Asia/Kolkata
+      FK_LAT: ${{ secrets.FK_LAT || secrets.IM_LAT }}
+      FK_LON: ${{ secrets.FK_LON || secrets.IM_LNG }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip}
+      - run: pip install -q -r requirements.txt
+      - run: playwright install --with-deps chromium > /dev/null
+      - run: python -u flipkart/measure_full.py
+      - uses: actions/upload-artifact@v4
+        with: {name: products, path: products.json, retention-days: 1}
