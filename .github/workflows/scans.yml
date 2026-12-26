@@ -29,7 +29,12 @@ jobs:
     timeout-minutes: 5
     permissions:
       actions: read
+    outputs:
+      next_run: ${{ steps.next.outputs.time }}
     steps:
+      - name: When is the next run?   # only for the last job's name, which works out the exact moment itself
+        id: next
+        run: echo "time=$(TZ=Asia/Kolkata date -d @$(( (($(date +%s) + 300) / 1800 + 1) * 1800 )) '+%-I:%M %p')" >> "$GITHUB_OUTPUT"
       - name: Can the private code still be fetched?
         env:
           CODE_KEY: ${{ secrets.CODE_KEY }}
@@ -338,8 +343,8 @@ jobs:
           print("\n".join(text))
 
   next:
-    name: Next run at :00 or :30
-    needs: results
+    name: "Wait, then start the ${{ needs.key.outputs.next_run || 'next' }} run"
+    needs: [key, results]
     if: ${{ !cancelled() && vars.SCAN_CHAIN != 'off' && contains(fromJSON('["", "all"]'), inputs.scanner || '') && (inputs.only == '' || inputs.only == null) }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
