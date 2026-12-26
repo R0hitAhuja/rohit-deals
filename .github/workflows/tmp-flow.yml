@@ -1,0 +1,167 @@
+name: Flow preview (made-up numbers)
+on:
+  push:
+    branches:
+    - flow-view-test
+permissions: {}
+jobs:
+  key:
+    name: Key check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+    - run: echo ok
+  amazon:
+    name: 'Amazon: scan and save'
+    needs: key
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      items: ${{ steps.scan.outputs.items }}
+      sent: ${{ steps.scan.outputs.sent }}
+      throttled: ${{ steps.scan.outputs.throttled }}
+      secs: ${{ steps.scan.outputs.secs }}
+      saved: ${{ steps.scan.outputs.saved }}
+      handoff: ${{ steps.scan.outputs.handoff }}
+    steps:
+    - id: scan
+      run: 'sleep 5
+
+        echo "items=9950" >>"$GITHUB_OUTPUT"
+
+        echo "sent=2" >>"$GITHUB_OUTPUT"
+
+        echo "throttled=9" >>"$GITHUB_OUTPUT"
+
+        echo "secs=870" >>"$GITHUB_OUTPUT"
+
+        echo "saved=yes" >>"$GITHUB_OUTPUT"
+
+        echo "handoff=true" >>"$GITHUB_OUTPUT"
+
+        '
+  amazon-rest:
+    name: 'Amazon: second machine, if needed'
+    needs: amazon
+    if: ${{ !cancelled() && needs.amazon.outputs.handoff == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      items: ${{ steps.scan.outputs.items }}
+      sent: ${{ steps.scan.outputs.sent }}
+      throttled: ${{ steps.scan.outputs.throttled }}
+      secs: ${{ steps.scan.outputs.secs }}
+      saved: ${{ steps.scan.outputs.saved }}
+    steps:
+    - id: scan
+      run: 'sleep 5
+
+        echo "items=1948" >>"$GITHUB_OUTPUT"
+
+        echo "sent=1" >>"$GITHUB_OUTPUT"
+
+        echo "throttled=0" >>"$GITHUB_OUTPUT"
+
+        echo "secs=62" >>"$GITHUB_OUTPUT"
+
+        echo "saved=yes" >>"$GITHUB_OUTPUT"
+
+        '
+  flipkart:
+    name: 'Flipkart: scan and save'
+    needs: key
+    runs-on: ubuntu-latest
+    timeout-minutes: 28
+    outputs:
+      items: ${{ steps.scan.outputs.items }}
+      sent: ${{ steps.scan.outputs.sent }}
+      throttled: ${{ steps.scan.outputs.throttled }}
+      secs: ${{ steps.scan.outputs.secs }}
+      saved: ${{ steps.scan.outputs.saved }}
+    steps:
+    - id: scan
+      run: 'sleep 5
+
+        echo "items=12575" >>"$GITHUB_OUTPUT"
+
+        echo "sent=1" >>"$GITHUB_OUTPUT"
+
+        echo "throttled=0" >>"$GITHUB_OUTPUT"
+
+        echo "secs=742" >>"$GITHUB_OUTPUT"
+
+        echo "saved=yes" >>"$GITHUB_OUTPUT"
+
+        '
+  instamart:
+    name: 'Instamart: ${{ matrix.worker }}'
+    needs: key
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      max-parallel: 11
+      matrix:
+        worker:
+        - fresh
+        - grocery
+        - treats
+        - munchies
+        - beverages
+        - personal
+        - lifestyle
+        - household
+        - electronics
+        - clearance
+        - sales
+    steps:
+    - id: scan
+      run: 'sleep 5
+
+        '
+  instamart-save:
+    name: 'Instamart: combine and save'
+    needs: instamart
+    if: ${{ !cancelled() && needs.instamart.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    outputs:
+      workers: ${{ steps.scan.outputs.workers }}
+      saved: ${{ steps.scan.outputs.saved }}
+    steps:
+    - id: scan
+      run: 'sleep 5
+
+        echo "workers=fresh:1137:0:4:263,household:1979:1:7:390,electronics:1553:0:6:338,sales:128:0:5:269" >>"$GITHUB_OUTPUT"
+
+        echo "saved=yes" >>"$GITHUB_OUTPUT"
+
+        '
+  results:
+    name: Results
+    needs:
+    - key
+    - amazon
+    - amazon-rest
+    - flipkart
+    - instamart
+    - instamart-save
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+    - name: Write the table on the run's page
+      shell: python
+      env:
+        NEEDS: ${{ toJSON(needs) }}
+      run: "import json, os\njobs = json.loads(os.environ[\"NEEDS\"])\nres = lambda j: jobs[j][\"result\"]\nnum = lambda v: int(v) if str(v or \"\").isdigit() else 0\ntook = lambda secs: f\"{num(secs) // 60} min {num(secs) % 60} s\" if num(secs) else \"\u2013\"\nrows, problems = [], []\ndef row(name, result, items, sent, blocked, secs, saved):\n    if result == \"skipped\":\n        return\n    good = result == \"success\"\n    if not good:\n        problems.append(name)\n    rows.append(f\"| {'\u2705' if good else '\u274C'} {name} | {num(items):,} | {num(sent)} | {num(blocked)} | {took(secs)} | \"\n                f\"{'yes' if saved == 'yes' else 'no'} |\")\nfor name, j in ((\"Amazon\", \"amazon\"), (\"Amazon, second machine\", \"amazon-rest\"), (\"Flipkart\", \"flipkart\")):\n    o = jobs[j][\"outputs\"]\n    row(name, res(j), o.get(\"items\"), o.get(\"sent\"), o.get(\"throttled\"), o.get(\"secs\"), o.get(\"saved\"))\no = jobs[\"instamart-save\"][\"outputs\"]\nworkers = [w.split(\":\"\
+        ) for w in (o.get(\"workers\") or \"\").split(\",\") if w.count(\":\") == 4]\ntotal = lambda i: sum(num(w[i]) for w in workers)\ninsta = res(\"instamart-save\") if res(\"instamart\") == \"success\" else res(\"instamart\")\nrow(\"Instamart\", insta, total(1), total(2), total(3), max([num(w[4]) for w in workers], default=0), o.get(\"saved\"))\ntext = [\"## Results\", \"\"]\nif res(\"key\") != \"success\":\n    text += [\"\u274C **The private code could not be fetched, so nothing was scanned.** The CODE_KEY secret may have expired.\", \"\"]\nelif problems:\n    text += [f\"\u274C **Problem with: {', '.join(problems)}.** The others are not affected.\", \"\"]\nif rows:\n    text += [\"| Store | Products | Alerts | Blocked requests | Time | Saved |\", \"|---|--:|--:|--:|--:|---|\", *rows, \"\"]\nif workers:\n    text += [\"<details><summary>Instamart workers</summary>\", \"\", \"| Worker | Products | Alerts | Blocked requests | Time |\",\n             \"|---|--:|--:|--:|--:|\"]\n    text\
+        \ += [f\"| {w[0]} | {num(w[1]):,} | {num(w[2])} | {num(w[3])} | {took(w[4])} |\" for w in workers]\n    text += [\"\", \"</details>\"]\nwith open(os.environ[\"GITHUB_STEP_SUMMARY\"], \"a\", encoding=\"utf-8\") as f:\n    f.write(\"\\n\".join(text) + \"\\n\")\nprint(\"\\n\".join(text))\n"
+  next:
+    name: Next run at :00 or :30
+    needs: results
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+    - run: echo would wait and start the next run
