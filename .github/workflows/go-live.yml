@@ -1,0 +1,60 @@
+# One time: copies the databases to the private repo between the last old scans and the first new one.
+name: Go live
+
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/go-live.yml]
+
+permissions: {}
+
+jobs:
+  move:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      actions: write
+    env:
+      TZ: Asia/Kolkata
+      C: R0hitAhuja/rohit-deals-code
+      R: ${{ github.repository }}
+      CODE_KEY: ${{ secrets.CODE_KEY }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Move the databases and start the first run
+        run: |
+          copy() {
+            rm -rf db; mkdir db
+            for f in amazon.db flipkart.db instamart.db audit-state.json; do
+              curl -sSfL --retry 3 -o db/$f "https://github.com/$R/releases/download/db-backup/$f"
+            done
+            python3 - <<'P'
+          import sqlite3
+          for s in ("amazon", "flipkart", "instamart"):
+              d = sqlite3.connect(f"db/{s}.db")
+              assert d.execute("pragma integrity_check").fetchone()[0] == "ok"
+              n, t = d.execute("select count(*), strftime('%H:%M', max(last_seen) + 19800, 'unixepoch') from items").fetchone()
+              assert n > 5000
+              print(s, n, "products, last seen", t)
+          P
+            GH_TOKEN=$CODE_KEY gh release view db-backup -R "$C" >/dev/null 2>&1 \
+              || GH_TOKEN=$CODE_KEY gh release create db-backup -R "$C" --title "Databases" --notes "Replaced after every scan." >/dev/null
+            for f in db/*; do GH_TOKEN=$CODE_KEY gh release upload db-backup "$f" --clobber -R "$C" >/dev/null; done
+            echo "Copied at $(date +%H:%M:%S)"
+          }
+          copy   # a first copy, in case anything starts early
+          now=$(date +%s); next=$(( (now / 1800 + 1) * 1800 + 30 ))
+          [ $(( next - now )) -gt 200 ] || next=$(( next + 1800 ))
+          sleep $(( next - 100 - now ))   # the old scans have saved by now
+          for i in $(seq 40); do   # unless one is running late
+            busy=0
+            for id in $(gh run list -R "$R" -L 30 --json databaseId,status,workflowName --jq '.[] | select(.status == "in_progress") | select(.workflowName == "Amazon Now scan" or .workflowName == "Flipkart Minutes scan" or .workflowName == "Instamart scan") | .databaseId'); do
+              n=$(gh api "repos/$R/actions/runs/$id/jobs?per_page=30" --jq '[.jobs[] | select(.name == "scan" or (.name | startswith("Worker"))) | select(.status != "completed")] | length')
+              busy=$(( busy + n ))
+            done
+            [ "$busy" = 0 ] && break
+            echo "$(date +%H:%M:%S) $busy old scan jobs still running"; sleep 10
+          done
+          copy
+          now=$(date +%s); [ "$now" -ge "$next" ] || sleep $(( next - now ))
+          gh workflow run scans.yml --ref main -R "$R" && echo "First run started at $(date +%H:%M:%S)"

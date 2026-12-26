@@ -1,33 +1,38 @@
-# Started by an Amazon Now scan when Amazon answers it with 503s or blank lists: asks for the same lists from another
-# machine, to tell a per-machine limit from a problem at Amazon or with the account (amazon/second_machine.py).
-# It asks with the plain client and with real Chrome. A few read-only requests, no alerts. Repo variable AZ_SECOND_MACHINE = off stops it.
 name: Amazon second machine check
 
 on:
   workflow_dispatch:
     inputs:
       nodes:
-        description: "Up to two category ids that came back blank"
         type: string
         default: ""
 
-permissions:
-  contents: read
+permissions: {}
 
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 6
     env:
       TZ: Asia/Kolkata
       WORKER: amazon
       AZ_COOKIE: ${{ secrets.AZ_COOKIE }}
       NODES: ${{ inputs.nodes }}
+      RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
     steps:
-      - uses: actions/checkout@v4
+      - name: Fetch the scanner
+        id: code
+        uses: actions/checkout@v4
+        with:
+          repository: R0hitAhuja/rohit-deals-code
+          token: ${{ secrets.CODE_KEY }}
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
           cache: pip
       - run: pip install -q -r requirements.txt
-      - run: python -u amazon/second_machine.py
+      - name: Check
+        env:
+          CODE_KEY: ${{ secrets.CODE_KEY }}
+        run: ci/run.sh amazon-second
