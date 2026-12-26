@@ -351,9 +351,11 @@ jobs:
     steps:
       - name: Start the next run on time
         run: |
-          # when this run began; now, if GitHub does not say
-          at=$(gh api "repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID" --jq .run_started_at) && began=$(date -d "$at" +%s) || began=$(date +%s)
-          next=$(( (began / 1800 + 1) * 1800 + 30 ))   # the first half hour after this run began (IST is UTC+5:30: they line up)
+          # when this run's first job began (a queued run starts later than it was created); now, if GitHub does not say
+          at=$(gh api "repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID/jobs?per_page=50" --jq '[.jobs[] | select(.name == "Key check")][0].started_at') \
+            && began=$(date -d "$at" +%s) || began=$(date +%s)
+          # the next half hour (IST is UTC+5:30: they line up); a run that began up to 5 minutes early counts for the coming one
+          next=$(( ((began + 300) / 1800 + 1) * 1800 + 30 ))
           wait=$(( next - $(date +%s) ))
           if [ $wait -gt 0 ]; then
             echo "Waiting ${wait}s, until $(TZ=Asia/Kolkata date -d @$next +%H:%M:%S) IST"
