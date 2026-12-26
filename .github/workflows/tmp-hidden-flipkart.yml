@@ -23,6 +23,15 @@ jobs:
           repository: R0hitAhuja/rohit-deals-code
           token: ${{ secrets.CODE_KEY }}
           persist-credentials: false
+      - name: Copy today's database to the private repo, for this test only
+        env:
+          GH_TOKEN: ${{ secrets.CODE_KEY }}
+          C: R0hitAhuja/rohit-deals-code
+        run: |
+          curl -sSfL -o /tmp/flipkart.db "https://github.com/${{ github.repository }}/releases/download/db-backup/flipkart.db"
+          gh release view db-backup-test -R "$C" >/dev/null 2>&1 \
+            || gh release create db-backup-test -R "$C" --title "Test databases" --notes "For dry runs only." >/dev/null
+          gh release upload db-backup-test /tmp/flipkart.db --clobber -R "$C" >/dev/null && echo "Test database ready"
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
