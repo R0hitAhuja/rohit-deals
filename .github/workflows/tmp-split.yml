@@ -14,39 +14,15 @@ jobs:
       max-parallel: 10
       matrix:
         t:
-        - name: household
-          worker: household
-          gap: '1'
-          waits: 3,6,12,20
-        - name: electronics
-          worker: electronics
-          gap: '1'
-          waits: 3,6,12,20
-        - name: sales now
-          worker: sales
-          gap: '1'
-          waits: 3,6,12,20
-        - name: sales patient
-          worker: sales
-          gap: '1'
-          waits: 3,6,12,20,20,20
-        - name: sales one long wait
-          worker: sales
-          gap: '1'
-          waits: 55,30
-        - name: sales gap 6
-          worker: sales
-          gap: '6'
-          waits: 3,6,12,20,20,20
-        - name: sales gap 12
-          worker: sales
-          gap: '12'
-          waits: 3,6,12,20,20,20
+        - {name: household, worker: household}
+        - {name: electronics, worker: electronics}
+        - {name: sales, worker: sales}
+        - {name: grocery, worker: grocery}
     env:
       TZ: Asia/Kolkata
       WORKER: ${{ matrix.t.worker }}
       USE_BROWSER: 'true'
-      IM_GAP_S: ${{ matrix.t.gap }}
+      IM_GAP_S: '1'
       IM_BACKOFF_S: '3'
       MODE: log
       IM_MODE: log
@@ -57,7 +33,6 @@ jobs:
       IM_ADDRESS: ${{ secrets.IM_ADDRESS }}
       RUN_ID: ${{ github.run_id }}-v${{ strategy.job-index }}
       DB_TAG: db-backup-test
-      IM_THROTTLE_WAITS: ${{ matrix.t.waits }}
     steps:
     - name: Fetch the scanner
       id: code
