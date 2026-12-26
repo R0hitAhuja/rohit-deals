@@ -28,8 +28,8 @@ jobs:
     if: ${{ vars.AMAZON != 'off' && contains(fromJSON('["", "all", "amazon"]'), inputs.scanner || '') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    permissions:
-      actions: write   # may start amazon-second-machine.yml
+    outputs:
+      handoff: ${{ steps.scan.outputs.handoff }}
     env:
       TZ: Asia/Kolkata
       WORKER: amazon
@@ -41,7 +41,48 @@ jobs:
       AZ_LOW_DROP_PCT: ${{ vars.AZ_LOW_DROP_PCT || '40' }}
       AZ_LOW_MIN_SCANS: ${{ vars.AZ_LOW_MIN_SCANS || '48' }}
       AZ_QUICK_GAP_S: ${{ vars.AZ_QUICK_GAP_S || '210' }}
-      AZ_SECOND_MACHINE: ${{ vars.AZ_SECOND_MACHINE || 'on' }}
+      AZ_HANDOFF: ${{ vars.AZ_HANDOFF || 'on' }}   # turned away by Amazon: the next job reads the rest
+      AZ_COOKIE: ${{ secrets.AZ_COOKIE }}
+      RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+      IN_TELEGRAM_BOT_TOKEN: ${{ secrets.IN_TELEGRAM_BOT_TOKEN }}
+      IN_TELEGRAM_CHAT_ID: ${{ secrets.IN_TELEGRAM_CHAT_ID }}
+    steps:
+      - name: Fetch the scanner
+        id: code
+        uses: actions/checkout@v4
+        with:
+          repository: R0hitAhuja/rohit-deals-code
+          token: ${{ secrets.CODE_KEY }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -q -r requirements.txt
+      - name: Scan
+        id: scan
+        env:
+          CODE_KEY: ${{ secrets.CODE_KEY }}
+          ONLY: ${{ inputs.only }}
+        run: ci/run.sh amazon
+
+  amazon-rest:
+    name: Amazon (rest, on another machine)
+    needs: amazon
+    if: ${{ !cancelled() && needs.amazon.outputs.handoff == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      TZ: Asia/Kolkata
+      WORKER: amazon
+      MODE: ${{ vars.AZ_MODE || 'log' }}
+      AZ_MODE: ${{ vars.AZ_MODE || 'log' }}
+      AZ_ALERT_PCT: ${{ vars.AZ_ALERT_PCT || '70' }}
+      AZ_INFLATED_PCT: ${{ vars.AZ_INFLATED_PCT || '85' }}
+      AZ_RPS: ${{ vars.AZ_RPS || '2' }}
+      AZ_LOW_DROP_PCT: ${{ vars.AZ_LOW_DROP_PCT || '40' }}
+      AZ_LOW_MIN_SCANS: ${{ vars.AZ_LOW_MIN_SCANS || '48' }}
+      AZ_QUICK_GAP_S: ${{ vars.AZ_QUICK_GAP_S || '210' }}
       AZ_COOKIE: ${{ secrets.AZ_COOKIE }}
       RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
       IN_TELEGRAM_BOT_TOKEN: ${{ secrets.IN_TELEGRAM_BOT_TOKEN }}
@@ -62,10 +103,7 @@ jobs:
       - name: Scan
         env:
           CODE_KEY: ${{ secrets.CODE_KEY }}
-          ONLY: ${{ inputs.only }}
-          PUBLIC_TOKEN: ${{ github.token }}
-          PUBLIC_REPO: ${{ github.repository }}
-        run: ci/run.sh amazon
+        run: ci/run.sh amazon-handoff
 
   flipkart:
     name: Flipkart
@@ -124,9 +162,9 @@ jobs:
     timeout-minutes: 25
     strategy:
       fail-fast: false
-      max-parallel: 10
+      max-parallel: 11
       matrix:
-        worker: [fresh, grocery, treats, munchies, beverages, personal, lifestyle, household, clearance, sales]
+        worker: [fresh, grocery, treats, munchies, beverages, personal, lifestyle, household, electronics, clearance, sales]
     env:
       TZ: Asia/Kolkata
       WORKER: ${{ matrix.worker }}
