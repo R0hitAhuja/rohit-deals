@@ -1,0 +1,46 @@
+# Temporary dry run: Flipkart scan with its code, database and log in a private repo. Sends no alerts.
+name: Hidden Flipkart test
+
+on:
+  push:
+    branches: [hidden-flipkart-test]
+
+permissions: {}
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 28
+    steps:
+      - name: Start the clock and check the key
+        env:
+          CODE_KEY: ${{ secrets.CODE_KEY }}
+        run: |
+          echo "FK_JOB_START=$(date +%s)" >> "$GITHUB_ENV"
+          [ -n "$CODE_KEY" ] || { echo "::error::The CODE_KEY secret is not set yet"; exit 1; }
+      - uses: actions/checkout@v4
+        with:
+          repository: R0hitAhuja/rohit-deals-code
+          token: ${{ secrets.CODE_KEY }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -q -r requirements.txt
+      - run: google-chrome --version || playwright install --with-deps chromium
+      - name: Scan
+        env:
+          TZ: Asia/Kolkata
+          WORKER: flipkart
+          MODE: log
+          FK_MODE: log
+          DB_TAG: db-backup-test
+          RUN_ID: ${{ github.run_id }}
+          CODE_KEY: ${{ secrets.CODE_KEY }}
+          FK_USE_BROWSER: ${{ vars.FK_USE_BROWSER || 'true' }}
+          FK_MAX_PAGES: ${{ vars.FK_MAX_PAGES || '10' }}
+          FK_LAT: ${{ secrets.FK_LAT || secrets.IM_LAT }}
+          FK_LON: ${{ secrets.FK_LON || secrets.IM_LNG }}
+          FLIPKART_COOKIE: ${{ secrets.FLIPKART_COOKIE }}
+        run: ci/run.sh flipkart
