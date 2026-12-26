@@ -36,7 +36,7 @@ jobs:
         persist-credentials: false
         ref: amazon-fresh-machine
     - name: Pretend Amazon turns the first machine away
-      run: "cat >> amazon/amazon.py <<'P'\n\n# test only: a small store, and a machine that Amazon turns away after 12 lists\nSEED_NODES = SEED_NODES[:5]; EMPTY_MAX = 3; EMPTY_WAITS_S = (5,) * 7; EXTRA_ON = False; QUICK_GAP_S = 0\nAmazonNow.storefront_nodes\
+      run: "sed -i 's/^    return min((now .*/    return start + 600  # test only/' amazon/amazon_scan.py && grep -c 'test only' amazon/amazon_scan.py && cat >> amazon/amazon.py <<'P'\n\n# test only: a small store, and a machine that Amazon turns away after 12 lists\nSEED_NODES = SEED_NODES[:5]; EMPTY_MAX = 3; EMPTY_WAITS_S = (5,) * 7; EXTRA_ON = False; QUICK_GAP_S = 0\nAmazonNow.storefront_nodes\
         \ = lambda self: set()\n_store, _read, _n = AmazonNow.find_store, AmazonNow.read_category, [0]\ndef _find(self):\n    r = _store(self); self.home_nodes = set(); return r\ndef _turned(self, node, stop_on_throttle=False):\n    _n[0] += 1\n    return\
         \ ([], [], False) if _n[0] > 12 and not os.getenv(\"AZ_TAKE_OVER\") else _read(self, node, stop_on_throttle)\nAmazonNow.find_store, AmazonNow.read_category = _find, _turned\nP\n"
     - uses: actions/setup-python@v5
@@ -79,7 +79,7 @@ jobs:
         persist-credentials: false
         ref: amazon-fresh-machine
     - name: Pretend Amazon turns the first machine away
-      run: "cat >> amazon/amazon.py <<'P'\n\n# test only: a small store, and a machine that Amazon turns away after 12 lists\nSEED_NODES = SEED_NODES[:5]; EMPTY_MAX = 3; EMPTY_WAITS_S = (5,) * 7; EXTRA_ON = False; QUICK_GAP_S = 0\nAmazonNow.storefront_nodes\
+      run: "sed -i 's/^    return min((now .*/    return start + 600  # test only/' amazon/amazon_scan.py && grep -c 'test only' amazon/amazon_scan.py && cat >> amazon/amazon.py <<'P'\n\n# test only: a small store, and a machine that Amazon turns away after 12 lists\nSEED_NODES = SEED_NODES[:5]; EMPTY_MAX = 3; EMPTY_WAITS_S = (5,) * 7; EXTRA_ON = False; QUICK_GAP_S = 0\nAmazonNow.storefront_nodes\
         \ = lambda self: set()\n_store, _read, _n = AmazonNow.find_store, AmazonNow.read_category, [0]\ndef _find(self):\n    r = _store(self); self.home_nodes = set(); return r\ndef _turned(self, node, stop_on_throttle=False):\n    _n[0] += 1\n    return\
         \ ([], [], False) if _n[0] > 12 and not os.getenv(\"AZ_TAKE_OVER\") else _read(self, node, stop_on_throttle)\nAmazonNow.find_store, AmazonNow.read_category = _find, _turned\nP\n"
     - uses: actions/setup-python@v5
