@@ -1,0 +1,46 @@
+name: Stock check (temporary)
+on:
+  push:
+    branches: [amazon-stock-check]
+permissions: {}
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    permissions:
+      actions: read
+    env:
+      TZ: Asia/Kolkata
+      WORKER: amazon
+      MODE: log
+      AZ_MODE: log
+      AZ_COOKIE: ${{ secrets.AZ_COOKIE }}
+      RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: R0hitAhuja/rohit-deals-code
+          ref: amazon-stock-check
+          token: ${{ secrets.CODE_KEY }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q -r requirements.txt
+      - name: Wait for the live Amazon scan to end   # both use one login
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          for i in $(seq 90); do
+            r=$(gh api "repos/$GH_REPO/actions/workflows/scans.yml/runs?per_page=1" --jq '.workflow_runs[0].id')
+            s=$(gh api "repos/$GH_REPO/actions/runs/$r/jobs?per_page=50" --jq '[.jobs[]|select(.name|startswith("Amazon"))|.status]|unique|join(",")')
+            m=$(( 10#$(date +%M) % 30 ))
+            if [ "$s" = completed ] && [ $m -lt 25 ]; then echo "free"; exit 0; fi
+            sleep 15
+          done
+          exit 1
+      - name: Check
+        env:
+          CODE_KEY: ${{ secrets.CODE_KEY }}
+        run: ci/run.sh amazon-second
