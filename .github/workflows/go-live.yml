@@ -42,19 +42,11 @@ jobs:
             for f in db/*; do GH_TOKEN=$CODE_KEY gh release upload db-backup "$f" --clobber -R "$C" >/dev/null; done
             echo "Copied at $(date +%H:%M:%S)"
           }
-          copy   # a first copy, in case anything starts early
-          now=$(date +%s); next=$(( (now / 1800 + 1) * 1800 + 30 ))
-          [ $(( next - now )) -gt 200 ] || next=$(( next + 1800 ))
-          sleep $(( next - 100 - now ))   # the old scans have saved by now
-          for i in $(seq 40); do   # unless one is running late
-            busy=0
-            for id in $(gh run list -R "$R" -L 30 --json databaseId,status,workflowName --jq '.[] | select(.status == "in_progress") | select(.workflowName == "Amazon Now scan" or .workflowName == "Flipkart Minutes scan" or .workflowName == "Instamart scan") | .databaseId'); do
-              n=$(gh api "repos/$R/actions/runs/$id/jobs?per_page=30" --jq '[.jobs[] | select(.name == "scan" or (.name | startswith("Worker"))) | select(.status != "completed")] | length')
-              busy=$(( busy + n ))
-            done
-            [ "$busy" = 0 ] && break
-            echo "$(date +%H:%M:%S) $busy old scan jobs still running"; sleep 10
+          # the old Instamart scan was nearly done: use its results if they come within 5 minutes
+          for i in $(seq 30); do
+            n=$(gh api "repos/$R/actions/runs/51921347013/jobs?per_page=30" --jq '[.jobs[] | select(.name == "backup") | .steps[] | select(.name == "Replace the release file") | select(.status == "completed")] | length' || echo 0)
+            [ "$n" = 0 ] || break
+            sleep 10
           done
           copy
-          now=$(date +%s); [ "$now" -ge "$next" ] || sleep $(( next - now ))
           gh workflow run scans.yml --ref main -R "$R" && echo "First run started at $(date +%H:%M:%S)"
