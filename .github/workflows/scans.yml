@@ -1,0 +1,378 @@
+# All cloud scans, every 30 minutes at :00 and :30 IST. Each scanner is independent and saves its own database.
+# Repo variables: AMAZON, FLIPKART or INSTAMART = off pauses that scanner; SCAN_CHAIN = off stops the half-hourly runs.
+name: All scans
+
+on:
+  schedule:
+    - cron: "0,30 * * * *"   # fallback: GitHub's schedule is unreliable, so the last job starts the next run
+  workflow_dispatch:
+    inputs:
+      scanner:
+        type: choice
+        options: [all, amazon, flipkart, instamart]
+        default: all
+      only:
+        description: "Test run for Amazon or Flipkart: names or ids to scan. Empty = everything."
+        type: string
+        default: ""
+
+permissions: {}
+
+concurrency:
+  group: all-scans
+  cancel-in-progress: false
+
+jobs:
+  key:
+    name: Key check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      next_run: ${{ steps.next.outputs.time }}
+    steps:
+      - name: When is the next run?   # only for the last job's name, which works out the exact moment itself
+        id: next
+        run: echo "time=$(TZ=Asia/Kolkata date -d @$(( (($(date +%s) + 300) / 1800 + 1) * 1800 )) '+%-I:%M %p')" >> "$GITHUB_OUTPUT"
+      - name: Can the private code still be fetched?
+        env:
+          CODE_KEY: ${{ secrets.CODE_KEY }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TOKEN: ${{ secrets.IN_TELEGRAM_BOT_TOKEN }}
+          CHAT: ${{ secrets.IN_TELEGRAM_CHAT_ID }}
+        run: |
+          for try in 1 2 3; do
+            code=$(curl -s -m 20 -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $CODE_KEY" \
+              https://api.github.com/repos/R0hitAhuja/rohit-deals-code/contents/README.md || true)
+            [ "$code" = 200 ] && { echo "Key works"; exit 0; }
+            sleep 10
+          done
+          echo "::error::The private code cannot be fetched (http $code)"
+          # say it once: not when the run before this one already found the same
+          last=$(gh run list -w scans.yml -s completed -L 1 --json databaseId --jq '.[0].databaseId')
+          was=$(gh api "repos/$GH_REPO/actions/runs/$last/jobs?per_page=50" --jq '.jobs[] | select(.name == "Key check") | .conclusion' || true)
+          [ "$was" = failure ] || curl -s -m 20 -o /dev/null "https://api.telegram.org/bot$TOKEN/sendMessage" \
+            --data-urlencode "chat_id=$CHAT" \
+            --data-urlencode "text=Amazon, Flipkart and Instamart scans have stopped: the private code cannot be fetched. The CODE_KEY secret may have expired."
+          exit 1
+
+  amazon:
+    name: "Amazon: scan and save"
+    needs: key
+    if: ${{ vars.AMAZON != 'off' && contains(fromJSON('["", "all", "amazon"]'), inputs.scanner || '') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      items: ${{ steps.scan.outputs.items }}
+      sent: ${{ steps.scan.outputs.sent }}
+      throttled: ${{ steps.scan.outputs.throttled }}
+      secs: ${{ steps.scan.outputs.secs }}
+      saved: ${{ steps.scan.outputs.saved }}
+      handoff: ${{ steps.scan.outputs.handoff }}
+    env:
+      TZ: Asia/Kolkata
+      WORKER: amazon
+      MODE: ${{ vars.AZ_MODE || 'log' }}
+      AZ_MODE: ${{ vars.AZ_MODE || 'log' }}
+      AZ_ALERT_PCT: ${{ vars.AZ_ALERT_PCT || '70' }}
+      AZ_INFLATED_PCT: ${{ vars.AZ_INFLATED_PCT || '85' }}
+      AZ_RPS: ${{ vars.AZ_RPS || '2' }}
+      AZ_LOW_DROP_PCT: ${{ vars.AZ_LOW_DROP_PCT || '40' }}
+      AZ_LOW_MIN_SCANS: ${{ vars.AZ_LOW_MIN_SCANS || '48' }}
+      AZ_QUICK_GAP_S: "0"   # quick checks off (26 Dec 2026): the next full scan had 22 of their 23 deals; "210" = on
+      AZ_HANDOFF: ${{ vars.AZ_HANDOFF || 'on' }}   # turned away by Amazon: the next job reads the rest
+      AZ_COOKIE: ${{ secrets.AZ_COOKIE }}
+      RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+      IN_TELEGRAM_BOT_TOKEN: ${{ secrets.IN_TELEGRAM_BOT_TOKEN }}
+      IN_TELEGRAM_CHAT_ID: ${{ secrets.IN_TELEGRAM_CHAT_ID }}
+    steps:
+      - name: Fetch the scanner
+        id: code
+        uses: actions/checkout@v4
+        with:
+          repository: R0hitAhuja/rohit-deals-code
+          token: ${{ secrets.CODE_KEY }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -q -r requirements.txt
+      - name: Scan
+        id: scan
+        env:
+          CODE_KEY: ${{ secrets.CODE_KEY }}
+          ONLY: ${{ inputs.only }}
+        run: ci/run.sh amazon
+
+  amazon-rest:
+    name: "Amazon: second machine, if needed"
+    needs: amazon
+    if: ${{ !cancelled() && needs.amazon.outputs.handoff == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      items: ${{ steps.scan.outputs.items }}
+      sent: ${{ steps.scan.outputs.sent }}
+      throttled: ${{ steps.scan.outputs.throttled }}
+      secs: ${{ steps.scan.outputs.secs }}
+      saved: ${{ steps.scan.outputs.saved }}
+    env:
+      TZ: Asia/Kolkata
+      WORKER: amazon
+      MODE: ${{ vars.AZ_MODE || 'log' }}
+      AZ_MODE: ${{ vars.AZ_MODE || 'log' }}
+      AZ_ALERT_PCT: ${{ vars.AZ_ALERT_PCT || '70' }}
+      AZ_INFLATED_PCT: ${{ vars.AZ_INFLATED_PCT || '85' }}
+      AZ_RPS: ${{ vars.AZ_RPS || '2' }}
+      AZ_LOW_DROP_PCT: ${{ vars.AZ_LOW_DROP_PCT || '40' }}
+      AZ_LOW_MIN_SCANS: ${{ vars.AZ_LOW_MIN_SCANS || '48' }}
+      AZ_QUICK_GAP_S: "0"
+      AZ_COOKIE: ${{ secrets.AZ_COOKIE }}
+      RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+      IN_TELEGRAM_BOT_TOKEN: ${{ secrets.IN_TELEGRAM_BOT_TOKEN }}
+      IN_TELEGRAM_CHAT_ID: ${{ secrets.IN_TELEGRAM_CHAT_ID }}
+    steps:
+      - name: Fetch the scanner
+        id: code
+        uses: actions/checkout@v4
+        with:
+          repository: R0hitAhuja/rohit-deals-code
+          token: ${{ secrets.CODE_KEY }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -q -r requirements.txt
+      - name: Scan
+        id: scan
+        env:
+          CODE_KEY: ${{ secrets.CODE_KEY }}
+        run: ci/run.sh amazon-handoff
+
+  flipkart:
+    name: "Flipkart: scan and save"
+    needs: key
+    if: ${{ vars.FLIPKART != 'off' && contains(fromJSON('["", "all", "flipkart"]'), inputs.scanner || '') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 28   # the scan stops by itself before this (FK_JOB_START)
+    outputs:
+      items: ${{ steps.scan.outputs.items }}
+      sent: ${{ steps.scan.outputs.sent }}
+      throttled: ${{ steps.scan.outputs.throttled }}
+      secs: ${{ steps.scan.outputs.secs }}
+      saved: ${{ steps.scan.outputs.saved }}
+    env:
+      TZ: Asia/Kolkata
+      WORKER: flipkart
+      MODE: ${{ vars.FK_MODE || 'log' }}
+      FK_MODE: ${{ vars.FK_MODE || 'log' }}
+      FK_USE_BROWSER: ${{ vars.FK_USE_BROWSER || 'true' }}
+      FK_MAX_PAGES: ${{ vars.FK_MAX_PAGES || '10' }}
+      FK_LAT: ${{ secrets.FK_LAT || secrets.IM_LAT }}
+      FK_LON: ${{ secrets.FK_LON || secrets.IM_LNG }}
+      FLIPKART_COOKIE: ${{ secrets.FLIPKART_COOKIE }}
+      ONLY: ${{ inputs.only }}
+      RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+      IN_TELEGRAM_BOT_TOKEN: ${{ secrets.IN_TELEGRAM_BOT_TOKEN }}
+      IN_TELEGRAM_CHAT_ID: ${{ secrets.IN_TELEGRAM_CHAT_ID }}
+    steps:
+      - name: Check open hours (06:00-00:00 IST)
+        id: hours
+        run: |
+          echo "FK_JOB_START=$(date +%s)" >> "$GITHUB_ENV"
+          hm=$((10#$(date +%H%M)))
+          if [ -n "$ONLY" ] || [ "$hm" -ge 600 ]; then open=true; else open=false; fi
+          echo "open=$open" >> "$GITHUB_OUTPUT"; echo "Store open: $open"
+      - name: Fetch the scanner
+        id: code
+        if: steps.hours.outputs.open == 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: R0hitAhuja/rohit-deals-code
+          token: ${{ secrets.CODE_KEY }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        if: steps.hours.outputs.open == 'true'
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -q -r requirements.txt
+        if: steps.hours.outputs.open == 'true'
+      - run: google-chrome --version || python -m playwright install chromium --with-deps
+        if: steps.hours.outputs.open == 'true'
+      - name: Scan
+        id: scan
+        if: steps.hours.outputs.open == 'true'
+        env:
+          CODE_KEY: ${{ secrets.CODE_KEY }}
+        run: ci/run.sh flipkart
+
+  instamart:
+    if: ${{ vars.INSTAMART != 'off' && contains(fromJSON('["", "all", "instamart"]'), inputs.scanner || '') }}
+    name: "Instamart: ${{ matrix.worker }}"
+    needs: key
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      max-parallel: 11
+      matrix:
+        worker: [fresh, grocery, treats, munchies, beverages, personal, lifestyle, household, electronics, clearance, sales]
+    env:
+      TZ: Asia/Kolkata
+      WORKER: ${{ matrix.worker }}
+      USE_BROWSER: "true"
+      IM_GAP_S: "1"
+      IM_BACKOFF_S: "3"
+      MODE: ${{ vars.IM_MODE || 'log' }}
+      IM_MODE: ${{ vars.IM_MODE || 'log' }}
+      IM_STORE_ID: ${{ secrets.IM_STORE_ID }}
+      IM_PINCODE: ${{ secrets.IM_PINCODE }}
+      IM_LAT: ${{ secrets.IM_LAT }}
+      IM_LNG: ${{ secrets.IM_LNG }}
+      IM_ADDRESS: ${{ secrets.IM_ADDRESS }}
+      RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+      IN_TELEGRAM_BOT_TOKEN: ${{ secrets.IN_TELEGRAM_BOT_TOKEN }}
+      IN_TELEGRAM_CHAT_ID: ${{ secrets.IN_TELEGRAM_CHAT_ID }}
+    steps:
+      - name: Fetch the scanner
+        id: code
+        uses: actions/checkout@v4
+        with:
+          repository: R0hitAhuja/rohit-deals-code
+          token: ${{ secrets.CODE_KEY }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -q -r requirements.txt
+      - run: google-chrome --version || python -m playwright install chromium --with-deps
+      - name: Scan
+        env:
+          CODE_KEY: ${{ secrets.CODE_KEY }}
+        run: ci/run.sh instamart ${{ matrix.worker }}
+
+  instamart-save:
+    name: "Instamart: combine and save"
+    needs: instamart
+    if: ${{ !cancelled() && needs.instamart.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    outputs:
+      workers: ${{ steps.scan.outputs.workers }}
+      saved: ${{ steps.scan.outputs.saved }}
+    env:
+      TZ: Asia/Kolkata
+      WORKER: merge
+      MODE: ${{ vars.IM_MODE || 'log' }}
+      RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+      IN_TELEGRAM_BOT_TOKEN: ${{ secrets.IN_TELEGRAM_BOT_TOKEN }}
+      IN_TELEGRAM_CHAT_ID: ${{ secrets.IN_TELEGRAM_CHAT_ID }}
+    steps:
+      - name: Fetch the scanner
+        id: code
+        uses: actions/checkout@v4
+        with:
+          repository: R0hitAhuja/rohit-deals-code
+          token: ${{ secrets.CODE_KEY }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -q -r requirements.txt
+      - name: Merge the workers' results
+        id: scan
+        env:
+          CODE_KEY: ${{ secrets.CODE_KEY }}
+        run: ci/run.sh instamart-merge
+
+  results:
+    name: Results
+    needs: [key, amazon, amazon-rest, flipkart, instamart, instamart-save]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Write the table on the run's page   # counts only: this page is public
+        shell: python
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          import json, os
+          jobs = json.loads(os.environ["NEEDS"])
+          res = lambda j: jobs[j]["result"]
+          num = lambda v: int(v) if str(v or "").isdigit() else 0
+          took = lambda secs: f"{num(secs) // 60} min {num(secs) % 60} s" if num(secs) else "–"
+          rows, problems = [], []
+          def row(name, result, items, sent, blocked, secs, saved):
+              if result == "skipped":
+                  return
+              good = result == "success"
+              if not good:
+                  problems.append(name)
+              rows.append(f"| {'✅' if good else '❌'} {name} | {num(items):,} | {num(sent)} | {num(blocked)} | {took(secs)} | "
+                          f"{'yes' if saved == 'yes' else 'no'} |")
+          for name, j in (("Amazon", "amazon"), ("Amazon, second machine", "amazon-rest"), ("Flipkart", "flipkart")):
+              o = jobs[j]["outputs"]
+              row(name, res(j), o.get("items"), o.get("sent"), o.get("throttled"), o.get("secs"), o.get("saved"))
+          o = jobs["instamart-save"]["outputs"]
+          workers = [w.split(":") for w in (o.get("workers") or "").split(",") if w.count(":") == 4]
+          total = lambda i: sum(num(w[i]) for w in workers)
+          insta = res("instamart-save") if res("instamart") == "success" else res("instamart")
+          row("Instamart", insta, total(1), total(2), total(3), max([num(w[4]) for w in workers], default=0), o.get("saved"))
+          text = ["## Results", ""]
+          if res("key") != "success":
+              text += ["❌ **The private code could not be fetched, so nothing was scanned.** The CODE_KEY secret may have expired.", ""]
+          elif problems:
+              text += [f"❌ **Problem with: {', '.join(problems)}.** The others are not affected.", ""]
+          if rows:
+              text += ["| Store | Products | Alerts | Blocked requests | Time | Saved |", "|---|--:|--:|--:|--:|---|", *rows, ""]
+          if workers:
+              text += ["<details><summary>Instamart workers</summary>", "", "| Worker | Products | Alerts | Blocked requests | Time |",
+                       "|---|--:|--:|--:|--:|"]
+              text += [f"| {w[0]} | {num(w[1]):,} | {num(w[2])} | {num(w[3])} | {took(w[4])} |" for w in workers]
+              text += ["", "</details>"]
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
+              f.write("\n".join(text) + "\n")
+          print("\n".join(text))
+
+  next:
+    name: "Wait, then start the ${{ needs.key.outputs.next_run || 'next' }} run"
+    needs: [key, results]
+    if: ${{ !cancelled() && vars.SCAN_CHAIN != 'off' && contains(fromJSON('["", "all"]'), inputs.scanner || '') && (inputs.only == '' || inputs.only == null) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Start the next run on time
+        run: |
+          # when this run's first job began (a queued run starts later than it was created); now, if GitHub does not say
+          at=$(gh api "repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID/jobs?per_page=50" --jq '[.jobs[] | select(.name == "Key check")][0].started_at') \
+            && began=$(date -d "$at" +%s) || began=$(date +%s)
+          # the next half hour (IST is UTC+5:30: they line up); a run that began up to 5 minutes early counts for the coming one
+          next=$(( ((began + 300) / 1800 + 1) * 1800 + 30 ))
+          wait=$(( next - $(date +%s) ))
+          if [ $wait -gt 0 ]; then
+            echo "Waiting ${wait}s, until $(TZ=Asia/Kolkata date -d @$next +%H:%M:%S) IST"
+            sleep $wait
+          else echo "This run went past the half hour: starting the next one now"; fi
+          if [ "$(TZ=Asia/Kolkata date -d @$next +%H%M)" = "0300" ]; then   # the daily category check
+            gh workflow run audit.yml --ref main || echo "::warning::category check not started"
+          fi
+          others=$(gh run list -w scans.yml -L 20 --json databaseId,status \
+            --jq "[.[] | select(.databaseId != ${{ github.run_id }}) | select(.status != \"completed\")] | length")
+          if [ "$others" -gt 0 ]; then
+            echo "Another run is already queued or running ($others): not starting a second one"
+          else
+            gh workflow run scans.yml --ref main && echo "Next run dispatched"
+          fi

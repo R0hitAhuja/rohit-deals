@@ -1,0 +1,38 @@
+name: Amazon second machine check
+
+on:
+  workflow_dispatch:
+    inputs:
+      nodes:
+        type: string
+        default: ""
+
+permissions: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    env:
+      TZ: Asia/Kolkata
+      WORKER: amazon
+      AZ_COOKIE: ${{ secrets.AZ_COOKIE }}
+      NODES: ${{ inputs.nodes }}
+      RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - name: Fetch the scanner
+        id: code
+        uses: actions/checkout@v4
+        with:
+          repository: R0hitAhuja/rohit-deals-code
+          token: ${{ secrets.CODE_KEY }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -q -r requirements.txt
+      - name: Check
+        env:
+          CODE_KEY: ${{ secrets.CODE_KEY }}
+        run: ci/run.sh amazon-second
