@@ -29,7 +29,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: R0hitAhuja/rohit-deals-code
-          ref: stock-watch
+          ref: stock-watch-probe
           token: ${{ secrets.CODE_KEY }}
           persist-credentials: false
       - uses: actions/setup-python@v5
