@@ -1,20 +1,34 @@
-name: Stock watch test
+# Checks the products in the private repo's stock-watch/products.json every minute, day and night.
+# A run lasts 5.5 hours, then starts the next one. Repo variable STOCK_WATCH = off pauses it.
+name: Stock watch
+
 on:
+  schedule:
+    - cron: "17 * * * *"   # fallback, if a run ever ends without starting the next; it waits its turn (concurrency)
+  workflow_dispatch:
   push:
     branches: [stock-watch]
+
 permissions: {}
+
+concurrency:
+  group: stock-watch
+  cancel-in-progress: false
+
 jobs:
-  probe:
+  watch:
+    name: "Check every minute"
+    if: ${{ vars.STOCK_WATCH != 'off' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 6
+    timeout-minutes: 350
+    permissions:
+      actions: write   # starts the next run
     env:
       TZ: Asia/Kolkata
-      IM_PINCODE: ${{ secrets.IM_PINCODE }}
     steps:
       - uses: actions/checkout@v4
         with:
           repository: R0hitAhuja/rohit-deals-code
-          ref: stock-watch
           token: ${{ secrets.CODE_KEY }}
           persist-credentials: false
       - uses: actions/setup-python@v5
@@ -22,11 +36,19 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: pip install -q -r requirements.txt
-      - run: python -u stock-watch/probe.py
-      - if: always()
+      - name: Watch
         env:
-          GH_TOKEN: ${{ secrets.CODE_KEY }}
+          CODE_KEY: ${{ secrets.CODE_KEY }}
+          IM_PINCODE: ${{ secrets.IM_PINCODE }}
+          IN_TELEGRAM_BOT_TOKEN: ${{ secrets.IN_TELEGRAM_BOT_TOKEN }}
+          IN_TELEGRAM_CHAT_ID: ${{ secrets.IN_TELEGRAM_CHAT_ID }}
+          WATCH_SEND: ""
+          WATCH_RUN_S: "130"
+        run: python -u stock-watch/watch.py
+      - name: Start the next run
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          tar -czf stock-probe.tgz probe-out
-          gh release view stock-watch-test -R R0hitAhuja/rohit-deals-code >/dev/null 2>&1 || gh release create stock-watch-test -R R0hitAhuja/rohit-deals-code --title "Stock watch test" --notes "Temporary test output." >/dev/null
-          gh release upload stock-watch-test stock-probe.tgz -R R0hitAhuja/rohit-deals-code --clobber
+          sleep 20   # if Watch failed at once, do not spin
+          gh workflow run stock-watch.yml -R "$GITHUB_REPOSITORY"
