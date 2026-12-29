@@ -1,0 +1,32 @@
+name: Stock watch test
+on:
+  push:
+    branches: [stock-watch]
+permissions: {}
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    env:
+      TZ: Asia/Kolkata
+      IM_PINCODE: ${{ secrets.IM_PINCODE }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: R0hitAhuja/rohit-deals-code
+          ref: stock-watch
+          token: ${{ secrets.CODE_KEY }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -q -r requirements.txt
+      - run: python -u stock-watch/probe.py
+      - if: always()
+        env:
+          GH_TOKEN: ${{ secrets.CODE_KEY }}
+        run: |
+          tar -czf stock-probe.tgz probe-out
+          gh release view stock-watch-test -R R0hitAhuja/rohit-deals-code >/dev/null 2>&1 || gh release create stock-watch-test -R R0hitAhuja/rohit-deals-code --title "Stock watch test" --notes "Temporary test output." >/dev/null
+          gh release upload stock-watch-test stock-probe.tgz -R R0hitAhuja/rohit-deals-code --clobber
