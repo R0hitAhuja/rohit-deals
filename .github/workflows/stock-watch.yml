@@ -1,0 +1,52 @@
+# Checks the products in the private repo's stock-watch/products.json every minute, day and night.
+# A run lasts 5.5 hours, then starts the next one. Repo variable STOCK_WATCH = off pauses it.
+name: Stock watch
+
+on:
+  schedule:
+    - cron: "17 * * * *"   # fallback, if a run ever ends without starting the next; it waits its turn (concurrency)
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: stock-watch
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    name: "Check every minute"
+    if: ${{ vars.STOCK_WATCH != 'off' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    permissions:
+      actions: write   # starts the next run
+    env:
+      TZ: Asia/Kolkata
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: R0hitAhuja/rohit-deals-code
+          token: ${{ secrets.CODE_KEY }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -q -r requirements.txt
+      - name: Watch
+        env:
+          CODE_KEY: ${{ secrets.CODE_KEY }}
+          IM_PINCODE: ${{ secrets.IM_PINCODE }}
+          IN_TELEGRAM_BOT_TOKEN: ${{ secrets.IN_TELEGRAM_BOT_TOKEN }}
+          IN_TELEGRAM_CHAT_ID: ${{ secrets.IN_TELEGRAM_CHAT_ID }}
+          WATCH_SEND: "1"
+          WATCH_RUN_S: "19800"
+        run: python -u stock-watch/watch.py
+      - name: Start the next run
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sleep 20   # if Watch failed at once, do not spin
+          gh workflow run stock-watch.yml -R "$GITHUB_REPOSITORY"
