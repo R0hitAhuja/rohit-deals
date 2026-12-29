@@ -12,7 +12,7 @@ on:
 permissions: {}
 
 concurrency:
-  group: stock-watch
+  group: stock-watch-test
   cancel-in-progress: false
 
 jobs:
@@ -42,8 +42,8 @@ jobs:
           IM_PINCODE: ${{ secrets.IM_PINCODE }}
           IN_TELEGRAM_BOT_TOKEN: ${{ secrets.IN_TELEGRAM_BOT_TOKEN }}
           IN_TELEGRAM_CHAT_ID: ${{ secrets.IN_TELEGRAM_CHAT_ID }}
-          WATCH_SEND: "1"
-          WATCH_RUN_S: "19800"
+          WATCH_SEND: ""
+          WATCH_RUN_S: "5"
         run: python -u stock-watch/watch.py
       - name: Start the next run
         if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
